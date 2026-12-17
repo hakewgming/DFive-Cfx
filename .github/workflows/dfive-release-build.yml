@@ -1,0 +1,179 @@
+name: Build DFive Client & FXServer (Windows Release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (leave empty for auto date-sha)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish artifacts to GitHub Releases for direct download & auto-update'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build_client:
+    name: Build DFive Client (five Release)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      PROGRAM: five
+    steps:
+      - name: Checkout repository & submodules to C:\b\five
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ROOT_REPO="C:/b/five"
+          JOB_SLOTS=$(nproc --all)
+          echo "ROOT_REPO=$ROOT_REPO" >> "$GITHUB_ENV"
+          echo "JOB_SLOTS=$JOB_SLOTS" >> "$GITHUB_ENV"
+
+          mkdir -p "$ROOT_REPO" && cd "$ROOT_REPO"
+          git init .
+          git config core.symlinks true
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin "${GITHUB_SHA}" --depth=1
+          git checkout -b "${GITHUB_REF_NAME}" FETCH_HEAD
+          git submodule update --jobs="$JOB_SLOTS" --init --depth=1
+
+      - name: Prepare Python setuptools
+        shell: pwsh
+        run: |
+          py -m pip install --upgrade pip setuptools
+
+      - name: Compile DFive Client (Release)
+        shell: bash
+        run: |
+          cd "$ROOT_REPO"
+          PLATFORM=
+          chmod +x .github/workflows/ci/build_windows.sh
+          .github/workflows/ci/build_windows.sh "C:/b/dep" "$JOB_SLOTS"
+
+      - name: Package DFiveClient.zip & manifest.json
+        shell: pwsh
+        run: |
+          cd $env:ROOT_REPO
+          $ver = "${{ inputs.version }}"
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/latest/download"
+          if ($ver) {
+            pwsh ./scripts/package-dfive-client.ps1 -Target client -Version $ver -DownloadBaseUrl $baseUrl
+          } else {
+            pwsh ./scripts/package-dfive-client.ps1 -Target client -DownloadBaseUrl $baseUrl
+          }
+
+      - name: Upload DFiveClient artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DFiveClient-Release
+          path: |
+            C:/b/five/dist/DFiveClient.zip
+            C:/b/five/dist/manifest.json
+          retention-days: 30
+
+  build_server:
+    name: Build DFive FXServer (server Release)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      PROGRAM: server
+    steps:
+      - name: Checkout repository & submodules to C:\b\server
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ROOT_REPO="C:/b/server"
+          JOB_SLOTS=$(nproc --all)
+          echo "ROOT_REPO=$ROOT_REPO" >> "$GITHUB_ENV"
+          echo "JOB_SLOTS=$JOB_SLOTS" >> "$GITHUB_ENV"
+
+          mkdir -p "$ROOT_REPO" && cd "$ROOT_REPO"
+          git init .
+          git config core.symlinks true
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin "${GITHUB_SHA}" --depth=1
+          git checkout -b "${GITHUB_REF_NAME}" FETCH_HEAD
+          git submodule update --jobs="$JOB_SLOTS" --init --depth=1
+
+      - name: Prepare Python setuptools
+        shell: pwsh
+        run: |
+          py -m pip install --upgrade pip setuptools
+
+      - name: Compile DFive FXServer (Release)
+        shell: bash
+        run: |
+          cd "$ROOT_REPO"
+          PLATFORM=
+          chmod +x .github/workflows/ci/build_windows.sh
+          .github/workflows/ci/build_windows.sh "C:/b/dep" "$JOB_SLOTS"
+
+      - name: Verify FXServer binary & version banner
+        shell: pwsh
+        run: |
+          cd $env:ROOT_REPO
+          $exe = "code\bin\server\windows\release\FXServer.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          & $exe --version
+
+      - name: Package DFiveFXServer.zip & server-manifest.json
+        shell: pwsh
+        run: |
+          cd $env:ROOT_REPO
+          $ver = "${{ inputs.version }}"
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/latest/download"
+          if ($ver) {
+            pwsh ./scripts/package-dfive-client.ps1 -Target server -Version $ver -DownloadBaseUrl $baseUrl
+          } else {
+            pwsh ./scripts/package-dfive-client.ps1 -Target server -DownloadBaseUrl $baseUrl
+          }
+
+      - name: Upload DFiveFXServer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DFiveFXServer-Release
+          path: |
+            C:/b/server/dist/DFiveFXServer.zip
+            C:/b/server/dist/server-manifest.json
+          retention-days: 30
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [build_client, build_server]
+    if: ${{ inputs.publish_release != false }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Client artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DFiveClient-Release
+          path: release-assets
+
+      - name: Download Server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DFiveFXServer-Release
+          path: release-assets
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::9}"
+          DATE_TAG="$(date -u +%Y.%m.%d)"
+          TAG="${{ inputs.version }}"
+          if [ -z "$TAG" ]; then
+            TAG="v${DATE_TAG}-${SHORT_SHA}"
+          fi
+
+          gh release create "$TAG" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "DFive-Cfx ${TAG}" \
+            --notes "Bản build Release tự động (DFive Client + DFive FXServer) từ commit \`${SHORT_SHA}\` trên nhánh \`${GITHUB_REF_NAME}\`." \
+            --latest
