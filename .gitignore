@@ -195,3 +195,31 @@ privates_config.lua
 *.pyc
 
 /vendor/libuv/bin/libuv.*
+
+# DFive-Cfx build & packaging outputs
+/code/bin/
+/dist/
+/build/
+
+# Secrets, keys, tokens, VPS & database configs (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.ppk
+*.jks
+secrets.json
+*.secrets.json
+tokens.json
+*.token
+vps.json
+vps*.json
+database.json
+db.json
+*.sqlite
+*.sqlite3
+*.db
+*.sql
+server.cfg
+server-private.cfg

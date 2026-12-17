@@ -1,38 +1,53 @@
-<div align="center">
-  <img src="https://static.cfx.re/vcs-repository-logo.svg" alt="R* | Cfx" width="350"><br /><br />
+# DFive-Cfx
 
-  [FiveM] | [RedM] | [Support]  | [Portal] | [Forum] | [Marketplace] | [Documentation] | [Discord]
-</div>
+Kho mã nguồn nội bộ dùng để biên dịch **Cfx Client (`five`)** và **FXServer** đồng bộ phiên bản cho hệ sinh thái **DFive (Dual Fate Roleplay)**, tách hoàn toàn độc lập khỏi `Launcher_DFive`.
 
-# FiveM & RedM
+## Quy ước nhánh Git
 
-This repository contains the code for the Cfx projects, among which are the following:
+- `master`: giữ nguyên bản sạch theo `upstream/master` để fetch/merge bản vá GTA V định kỳ.
+- `dfive-custom`: nhánh phát triển, tùy biến nhận diện `DFive Client` và chứa cấu hình/script đóng gói cho `Launcher_DFive`.
 
-- [FiveM](https://fivem.net/), a dual-purpose (SP/MP) modification framework for the PC version of Grand Theft Auto V Legacy as released by Rockstar Games.
-- [RedM](https://redm.net/), a modification framework for the PC version of Red Dead Redemption 2 as released by Rockstar Games.
-- FXServer, the server component for FiveM and RedM.
+## Cấu trúc chính
 
-FiveM and RedM allow the creator community to host and operate large-scale community servers. Creators build their own game modes and content in a variety of scripting languages, giving players fully customized experiences to jump into.
+- `code/`: mã nguồn C++/C# của Client (`five`), `FXServer` (`server`) và các component dùng chung.
+- `data/`: tài nguyên runtime mặc định của Client và Server.
+- `docs/`: tài liệu kỹ thuật, bao gồm hướng dẫn biên dịch tại [`docs/building.md`](docs/building.md).
+- `ext/`: công cụ phụ trợ, native tooling và giao diện.
+- `vendor/`: các thư viện bên thứ ba quản lý qua Git submodules.
+- `fxd.cmd` / `fxd.ps1`, `prebuild.cmd`: công cụ tạo solution và chuẩn bị native bindings trên Windows.
 
-## Getting started
+## Yêu cầu môi trường build (Windows)
 
-To play, download the launcher from the [FiveM](https://fivem.net/) or [RedM](https://redm.net/) website.
+Xem chi tiết đầy đủ tại [`docs/building.md`](docs/building.md). Tóm tắt các thành phần bắt buộc trên Windows:
 
-To contribute to FiveM or RedM, follow the documentation in [docs/](https://github.com/citizenfx/fivem/tree/master/docs).
+- **Visual Studio 2022** (Community trở lên):
+  - Workloads: *Desktop development with C++*, *.NET desktop development*, *Windows application development*.
+  - Individual components: *.NET Framework 4.6 targeting pack*, *Windows 11 SDK (10.0.22000.0)*.
+- **PowerShell 7+** (`pwsh`).
+- **Python 3.8+** kèm `py` launcher (nếu dùng Python 3.12+, cài thêm `pip install setuptools`).
+- **Node.js** và **Yarn** trong `PATH`.
 
-To run your own server, get started with server hosting for [FiveM](https://fivem.net/server-hosting) or [RedM](https://redm.net/server-hosting).
+Khởi tạo nhanh trên Windows (`cmd.exe`):
 
-## License
+```bat
+git clone -b dfive-custom -c core.symlinks=true https://github.com/hakewgming/DFive-Cfx.git
+cd DFive-Cfx
+git remote add upstream https://github.com/citizenfx/fivem.git
+git submodule update --jobs=16 --init
 
-Use of this software is subject to the [Rockstar Games Creator Platform License Agreement](https://fivem.net/terms), except for specific files that are licensed under the GNU Library General Public License. 
+fxd get-chrome
+prebuild
+fxd gen -game five
+fxd gen -game server
+```
 
-Full details are in the [LICENSE](https://github.com/citizenfx/fivem/blob/master/LICENSE) file, and third-party components are listed in [THIRD_PARTY_NOTICES](https://github.com/citizenfx/fivem/blob/master/THIRD_PARTY_NOTICES.md).
+## Đóng gói & tích hợp `Launcher_DFive`
 
-[FiveM]: https://fivem.net/
-[RedM]: https://redm.net/
-[Support]: https://support.cfx.re/
-[Portal]: https://portal.cfx.re/
-[Forum]: https://forum.cfx.re/
-[Marketplace]: https://marketplace.cfx.re/
-[Documentation]: https://docs.fivem.net/
-[Discord]: https://discord.gg/fivem
+- Client hỗ trợ nhận trực tiếp tham số dòng lệnh `+connect <host>:<port>` để `Launcher_DFive` khởi chạy thẳng sau khi `dfive_bridge` cấp vé kết nối (300s).
+- Đầu ra bản phát hành được đóng gói vào thư mục `dist/DFiveClient/` (không commit vào Git), kèm:
+  - Gói nén `.zip` phân phối cho người chơi.
+  - File `manifest.json` chứa phiên bản (`version`) và mã băm `SHA-256` của từng file để `Launcher_DFive` xác minh toàn vẹn và tự động cập nhật.
+
+## Nguồn gốc & Giấy phép
+
+Dự án này được xây dựng dựa trên mã nguồn CitizenFX ([`citizenfx/fivem`](https://github.com/citizenfx/fivem)). Toàn bộ điều khoản sử dụng và thông báo thành phần bên thứ ba được giữ nguyên tại [`LICENSE`](LICENSE) và [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
