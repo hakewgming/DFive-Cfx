@@ -451,7 +451,7 @@ static void OverloadCrashData(TASKDIALOGCONFIG* config)
 	if (blame)
 	{
 		static std::wstring errTitle = fmt::sprintf(L"%s encountered an error", blame);
-		static std::wstring errDescription = fmt::sprintf(L"FiveM crashed due to %s.\n%s", blame, blame_two);
+		static std::wstring errDescription = fmt::sprintf(L"DFive Client crashed due to %s.\n%s", blame, blame_two);
 
 		config->pszMainInstruction = errTitle.c_str();
 		config->pszContent = errDescription.c_str();
@@ -1338,8 +1338,13 @@ void InitializeDumpServer(int inheritedHandle, int parentPid)
 					g_hasTriggeredTermination = true;
 				}
 
+#ifdef GTA_FIVE
+				windowTitle = L"DFive Client";
+				mainInstruction = L"DFive Client has stopped working";
+#else
 				windowTitle = PRODUCT_NAME;
 				mainInstruction = PRODUCT_NAME L" has stopped working";
+#endif
 
 				std::wstring cuz = L"An error";
 				std::string stackTrace;
@@ -1376,7 +1381,7 @@ void InitializeDumpServer(int inheritedHandle, int parentPid)
 
 						if (!cd.empty())
 						{
-							mainInstruction = gettext(L"FiveM crashed... but we're on it!");
+							mainInstruction = gettext(L"DFive Client crashed... but we're on it!");
 							cd += "\n\n";
 						}
 

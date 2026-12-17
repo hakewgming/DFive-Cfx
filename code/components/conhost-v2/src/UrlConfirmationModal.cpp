@@ -15,7 +15,7 @@
 #include <ConfirmationModal.h>
 
 #if defined(GTA_FIVE)
-#define PRODUCT_NAME "FiveM"
+#define PRODUCT_NAME "DFive Client"
 #elif defined(IS_RDR3)
 #define PRODUCT_NAME "RedM"
 #endif

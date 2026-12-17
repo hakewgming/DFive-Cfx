@@ -74,7 +74,7 @@ END
 #endif
 
 #if defined(GTA_FIVE)
-#define PRODUCT "FiveM"
+#define PRODUCT "DFive Client"
 #elif defined(IS_RDR3)
 #define PRODUCT "RedM"
 #elif defined(GTA_NY)

@@ -50,4 +50,4 @@ fxd gen -game server
 
 ## Nguồn gốc & Giấy phép
 
-Dự án này được xây dựng dựa trên mã nguồn CitizenFX ([`citizenfx/fivem`](https://github.com/citizenfx/fivem)). Toàn bộ điều khoản sử dụng và thông báo thành phần bên thứ ba được giữ nguyên tại [`LICENSE`](LICENSE) và [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Dựa trên nền tảng mã nguồn mở CitizenFX ([`citizenfx/fivem`](https://github.com/citizenfx/fivem)). Toàn bộ điều khoản sử dụng và thông báo thành phần bên thứ ba được giữ nguyên tại [`LICENSE`](LICENSE) và [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -1032,7 +1032,12 @@ void UI_CreateWindow()
 {
 	g_uui.taskbarMsg = RegisterWindowMessage(L"TaskbarButtonCreated");
 
-	HWND rootWindow = CreateWindowEx(0, L"Updater", PRODUCT_NAME, 13238272 /* lol */, 0x80000000, 0, g_dpi.ScaleX(500), g_dpi.ScaleY(129), NULL, NULL, GetModuleHandle(NULL), 0);
+#ifdef GTA_FIVE
+	const wchar_t* updaterWindowTitle = L"DFive Client";
+#else
+	const wchar_t* updaterWindowTitle = PRODUCT_NAME;
+#endif
+	HWND rootWindow = CreateWindowEx(0, L"Updater", updaterWindowTitle, 13238272 /* lol */, 0x80000000, 0, g_dpi.ScaleX(500), g_dpi.ScaleY(129), NULL, NULL, GetModuleHandle(NULL), 0);
 
 	int wwidth = 500;
 	int wheight = 139;
@@ -1504,7 +1509,11 @@ void UI_DisplayError(const wchar_t* error)
 	taskDialogConfig.hInstance = GetModuleHandle(nullptr);
 	taskDialogConfig.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_SIZE_TO_CONTENT;
 	taskDialogConfig.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+#ifdef GTA_FIVE
+	taskDialogConfig.pszWindowTitle = L"Error updating DFive Client";
+#else
 	taskDialogConfig.pszWindowTitle = L"Error updating " PRODUCT_NAME;
+#endif
 	taskDialogConfig.pszMainIcon = TD_ERROR_ICON;
 	taskDialogConfig.pszMainInstruction = NULL;
 	taskDialogConfig.pszContent = error;

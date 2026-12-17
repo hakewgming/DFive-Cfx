@@ -368,7 +368,7 @@ void NetLibrary::ProcessOOB(const NetAddress& from, const char* oob, size_t leng
 #ifndef IS_RDR3
 				SetWindowText(CoreGetGameWindow(), va(
 #ifdef GTA_FIVE
-					L"FiveM® by Cfx.re"
+					L"DFive Client"
 #elif defined(IS_RDR3)
 					L"RedM® by Cfx.re"
 #endif

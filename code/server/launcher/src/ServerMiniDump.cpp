@@ -166,7 +166,7 @@ void InitializeDumpServer(int inheritedHandle, int parentPid)
 
 		DebugActiveProcess(GetProcessId(client->process_handle()));
 
-		printf("\n\n=================================================================\n\x1b[31mFXServer crashed.\x1b[0m\nA dump can be found at %s.\n", ToNarrow(dumpPath).c_str());
+		printf("\n\n=================================================================\n\x1b[31mDFive FXServer crashed.\x1b[0m\nA dump can be found at %s.\n", ToNarrow(dumpPath).c_str());
 
 		if (!full_dump_path.empty())
 		{
@@ -352,7 +352,7 @@ void InitializeDumpServer(int serverFd, int pipeFd)
 
 	CrashGenerationServer::OnClientDumpRequestCallback dumpCallback = [](void*, const ClientInfo* client, const std::string* dumpPath)
 	{
-		printf("\n\n=================================================================\n\x1b[31mFXServer crashed.\x1b[0m\nA dump can be found at %s.\n", dumpPath->c_str());
+		printf("\n\n=================================================================\n\x1b[31mDFive FXServer crashed.\x1b[0m\nA dump can be found at %s.\n", dumpPath->c_str());
 
 #ifdef CFX_SENTRY_SERVER_CRASH_UPLOAD_URL
 		std::map<std::string, std::string> parameters;
