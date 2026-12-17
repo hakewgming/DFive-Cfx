@@ -51,8 +51,40 @@ jobs:
         run: |
           cd "$ROOT_REPO"
           PLATFORM=
-          chmod +x .github/workflows/ci/build_windows.sh
-          .github/workflows/ci/build_windows.sh "C:/b/dep" "$JOB_SLOTS"
+          SDK_DIR="/c/Program Files (x86)/Windows Kits/10/Include"
+          WIN_SDK=""
+          for candidate in 10.0.22000.0 10.0.22621.0; do
+            if [ -d "$SDK_DIR/$candidate" ]; then
+              WIN_SDK="$candidate"
+              break
+            fi
+          done
+          if [ -z "$WIN_SDK" ]; then
+            WIN_SDK=$(ls -1 "$SDK_DIR" | grep -E '^10\.0\.' | sort -V | tail -n 1)
+          fi
+          echo "Using installed Windows SDK: $WIN_SDK"
+          if [ -z "$WIN_SDK" ]; then
+            echo "::error::No Windows 10/11 SDK found in $SDK_DIR"
+            exit 1
+          fi
+
+          pwsh ./fxd.ps1 get-chrome
+          ./prebuild.cmd
+          pwsh ./fxd.ps1 gen -game five
+
+          cd code/build/five
+          set +e
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MsBuild.exe" CitizenMP.sln \
+            -t:build -restore -p:RestorePackagesConfig=true -p:preferredtoolarchitecture=x64 \
+            -p:configuration=release -p:WindowsTargetPlatformVersion="$WIN_SDK" \
+            -maxcpucount:4 -v:q -fl1 "-flp1:logfile=errors.log;errorsonly"
+          MSBUILD_ERROR=$?
+          set -e
+          if [ $MSBUILD_ERROR -ne 0 ]; then
+            echo "::error::Failed to build five, MSBuild returned with error code: $MSBUILD_ERROR"
+            cat errors.log || true
+            exit $MSBUILD_ERROR
+          fi
 
       - name: Package DFiveClient.zip & manifest.json
         shell: pwsh
@@ -110,8 +142,40 @@ jobs:
         run: |
           cd "$ROOT_REPO"
           PLATFORM=
-          chmod +x .github/workflows/ci/build_windows.sh
-          .github/workflows/ci/build_windows.sh "C:/b/dep" "$JOB_SLOTS"
+          SDK_DIR="/c/Program Files (x86)/Windows Kits/10/Include"
+          WIN_SDK=""
+          for candidate in 10.0.22000.0 10.0.22621.0; do
+            if [ -d "$SDK_DIR/$candidate" ]; then
+              WIN_SDK="$candidate"
+              break
+            fi
+          done
+          if [ -z "$WIN_SDK" ]; then
+            WIN_SDK=$(ls -1 "$SDK_DIR" | grep -E '^10\.0\.' | sort -V | tail -n 1)
+          fi
+          echo "Using installed Windows SDK: $WIN_SDK"
+          if [ -z "$WIN_SDK" ]; then
+            echo "::error::No Windows 10/11 SDK found in $SDK_DIR"
+            exit 1
+          fi
+
+          pwsh ./fxd.ps1 get-chrome
+          ./prebuild.cmd
+          pwsh ./fxd.ps1 gen -game server
+
+          cd code/build/server/windows
+          set +e
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MsBuild.exe" CitizenMP.sln \
+            -t:build -restore -p:RestorePackagesConfig=true -p:preferredtoolarchitecture=x64 \
+            -p:configuration=release -p:WindowsTargetPlatformVersion="$WIN_SDK" \
+            -maxcpucount:4 -v:q -fl1 "-flp1:logfile=errors.log;errorsonly"
+          MSBUILD_ERROR=$?
+          set -e
+          if [ $MSBUILD_ERROR -ne 0 ]; then
+            echo "::error::Failed to build server, MSBuild returned with error code: $MSBUILD_ERROR"
+            cat errors.log || true
+            exit $MSBUILD_ERROR
+          fi
 
       - name: Verify FXServer binary & version banner
         shell: pwsh
