@@ -90,7 +90,6 @@ try {
     if ($Target -eq 'server') {
         $ServerDataDirs = @(
             'data\shared',
-            'data\redist\crt',
             'data\server',
             'data\server_windows',
             'data\server_windows_release'
@@ -101,6 +100,14 @@ try {
                 Write-Host "Copying server runtime data from $relData..."
                 Copy-Item -Path (Join-Path $dataPath '*') -Destination $StageDir -Recurse -Force
             }
+        }
+
+        # Copy matching VS 2022 VC143 CRT DLLs (avoid stale data\redist\crt which causes MSVC 14.40+ mutex crash)
+        $vcRedistGlob = 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT'
+        $vcRedistDir = Get-ChildItem -Path $vcRedistGlob -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($vcRedistDir) {
+            Write-Host "Copying matching VS 2022 CRT DLLs from $($vcRedistDir.FullName)..."
+            Copy-Item -Path (Join-Path $vcRedistDir.FullName '*.dll') -Destination $StageDir -Force
         }
 
         # Remove files not needed or incompatible on downlevel Windows
