@@ -191,11 +191,33 @@ try {
             Copy-Item -Path (Join-Path $vcRedistDir.FullName '*.dll') -Destination $binDir -Force
         }
 
-        # 4. Copy UI archives if built
-        $uiZip = Join-Path $RepoRoot 'ext\ui-build\data.zip'
-        $uiBigZip = Join-Path $RepoRoot 'ext\ui-build\data_big.zip'
-        if (Test-Path $uiZip) { Copy-Item -Path $uiZip -Destination (Join-Path $citizenDir 'ui.zip') -Force }
-        if (Test-Path $uiBigZip) { Copy-Item -Path $uiBigZip -Destination (Join-Path $citizenDir 'ui-big.zip') -Force }
+        # 4. Build custom DFive Client In-Game UI archive (citizen/ui.zip) matching Launcher_DFive HoYoPlay/Riot style
+        $customUiDir = Join-Path $RepoRoot 'dfive\client-ui'
+        $rootUiDataDir = Join-Path $RepoRoot 'ext\ui-build\data'
+        if (Test-Path (Join-Path $customUiDir 'app\index.html')) {
+            Write-Host "Packaging custom DFive Client In-Game UI into citizen\ui.zip..."
+            $uiTempStage = Join-Path $env:TEMP "dfive_ui_stage_$([System.Guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Force -Path (Join-Path $uiTempStage 'app') | Out-Null
+            try {
+                foreach ($rootAsset in @('root.html', 'jquery.js', 'mustache.js', 'jquery.mustache.js')) {
+                    $srcAsset = Join-Path $rootUiDataDir $rootAsset
+                    if (Test-Path $srcAsset) {
+                        Copy-Item -Path $srcAsset -Destination $uiTempStage -Force
+                    }
+                }
+                Copy-Item -Path (Join-Path $customUiDir 'app\*') -Destination (Join-Path $uiTempStage 'app') -Recurse -Force
+                $targetUiZip = Join-Path $citizenDir 'ui.zip'
+                if (Test-Path $targetUiZip) { Remove-Item -Force $targetUiZip }
+                Compress-Archive -Path (Join-Path $uiTempStage '*') -DestinationPath $targetUiZip -CompressionLevel Optimal -Force
+            } finally {
+                if (Test-Path $uiTempStage) { Remove-Item -Recurse -Force $uiTempStage -ErrorAction SilentlyContinue }
+            }
+        } else {
+            $uiZip = Join-Path $RepoRoot 'ext\ui-build\data.zip'
+            $uiBigZip = Join-Path $RepoRoot 'ext\ui-build\data_big.zip'
+            if (Test-Path $uiZip) { Copy-Item -Path $uiZip -Destination (Join-Path $citizenDir 'ui.zip') -Force }
+            if (Test-Path $uiBigZip) { Copy-Item -Path $uiBigZip -Destination (Join-Path $citizenDir 'ui-big.zip') -Force }
+        }
 
         # 5. Write citizen/version.txt & citizen/release.txt (required by legitimacy VersioningStub.cpp)
         $buildNum = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '1' }

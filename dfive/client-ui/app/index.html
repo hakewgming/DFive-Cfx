@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DFive Client — Dual Fate Roleplay</title>
+  <style>
+    :root {
+      --bg-obsidian: #080a0f;
+      --bg-deep: #0c1019;
+      --glass-bg: rgba(11, 14, 22, 0.64);
+      --glass-bg-strong: rgba(10, 13, 21, 0.84);
+      --glass-border: rgba(255, 255, 255, 0.12);
+      --glass-border-strong: rgba(255, 255, 255, 0.22);
+      --accent-primary: #ff7a18;
+      --accent-secondary: #ffb347;
+      --accent-glow: rgba(255, 122, 24, 0.42);
+      --status-online: #22c55e;
+      --status-warn: #f59e0b;
+      --status-offline: #ef4444;
+      --text-primary: #f8fafc;
+      --text-secondary: rgba(226, 232, 240, 0.78);
+      --text-muted: rgba(148, 163, 184, 0.78);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg-obsidian);
+      color: var(--text-primary);
+      font-family: "Be Vietnam Pro", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Cinematic HoYoPlay / Riot-style ambient canvas */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 80% 60% at 75% 20%, rgba(255, 122, 24, 0.16), transparent 65%),
+        radial-gradient(ellipse 65% 55% at 15% 85%, rgba(56, 189, 248, 0.10), transparent 60%),
+        linear-gradient(135deg, #07090e 0%, #0d121f 48%, #090b12 100%);
+      z-index: 0;
+    }
+
+    .grid-overlay {
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+      background-size: 64px 64px;
+      mask-image: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0.85), transparent 80%);
+      z-index: 1;
+    }
+
+    .shell {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 36px 52px;
+    }
+
+    /* Top bar: minimal brand badge + server status pill */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 18px;
+      letter-spacing: -0.04em;
+      color: #0b0e16;
+      box-shadow: 0 8px 24px var(--accent-glow);
+    }
+
+    .brand-text h1 {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .brand-text span {
+      display: block;
+      font-size: 12px;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 9999px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(14px);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--status-online);
+      box-shadow: 0 0 10px var(--status-online);
+    }
+
+    /* Center stage: dynamic state panels */
+    .center {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 24px 0;
+    }
+
+    .panel {
+      display: none;
+      width: 100%;
+      max-width: 560px;
+      background: var(--glass-bg-strong);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+      padding: 34px 36px;
+      backdrop-filter: blur(22px);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+      animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .panel.active {
+      display: block;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent-secondary);
+      margin-bottom: 12px;
+    }
+
+    .title {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+      margin-bottom: 26px;
+    }
+
+    /* Progress bar (HoYoPlay style) */
+    .progress-wrap {
+      margin-bottom: 22px;
+    }
+
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      gap: 12px;
+    }
+
+    .progress-msg {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .progress-pct {
+      font-weight: 700;
+      color: var(--accent-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 18%;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
+      box-shadow: 0 0 18px var(--accent-glow);
+      transition: width 0.25s ease;
+    }
+
+    .progress-fill.indeterminate {
+      width: 35%;
+      animation: slideIndeterminate 1.4s ease-in-out infinite;
+    }
+
+    @keyframes slideIndeterminate {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(310%); }
+    }
+
+    /* Buttons */
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 13px 24px;
+      border-radius: 9999px;
+      transition: transform 0.16s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      color: #0b0e16;
+      box-shadow: 0 10px 28px var(--accent-glow);
+    }
+
+    .btn-primary:hover {
+      box-shadow: 0 14px 36px rgba(255, 122, 24, 0.56);
+      transform: translateY(-1px);
+    }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary);
+      border: 1px solid var(--glass-border);
+    }
+
+    .btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: var(--glass-border-strong);
+    }
+
+    .error-box {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: #fecaca;
+      margin-bottom: 24px;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .card-body {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--glass-border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+      margin-bottom: 22px;
+    }
+
+    /* Footer */
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--glass-border);
+      font-family: monospace;
+      color: var(--text-secondary);
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop"></div>
+  <div class="grid-overlay"></div>
+
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">DF</div>
+        <div class="brand-text">
+          <h1>DFIVE CLIENT</h1>
+          <span>DUAL FATE ROLEPLAY</span>
+        </div>
+      </div>
+      <div class="status-pill">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">play.aststudio.online:30120</span>
+      </div>
+    </header>
+
+    <section class="center">
+      <!-- 1. Minimalist Title / Disconnected Panel (HoYoPlay/Valorant style — NO public FiveM browser) -->
+      <div class="panel active" id="panelIdle">
+        <div class="eyebrow">DFIVE ECOSYSTEM • DIRECT CONNECT</div>
+        <h2 class="title">Dual Fate Roleplay</h2>
+        <p class="subtitle">
+          DFive Client kết nối trực tiếp vào máy chủ chính của Dual Fate Roleplay.
+          Quản lý tài khoản, cập nhật và cài đặt được đồng bộ tại <strong>DFive Launcher</strong>.
+        </p>
+        <div class="actions">
+          <button class="btn btn-primary" id="btnReconnect">VÀO LẠI THÀNH PHỐ</button>
+          <button class="btn btn-ghost" id="btnExitIdle">Thoát về DFive Launcher</button>
+        </div>
+      </div>
+
+      <!-- 2. Connecting / Downloading Progress Panel -->
+      <div class="panel" id="panelConnecting">
+        <div class="eyebrow">ĐANG KẾT NỐI MÁY CHỦ</div>
+        <h2 class="title">Đang vào Los Santos...</h2>
+        <p class="subtitle" id="connectSub">
+          Đang xác thực phiên kết nối dfive_bridge và đồng bộ tài nguyên thành phố.
+        </p>
+        <div class="progress-wrap">
+          <div class="progress-meta">
+            <span class="progress-msg" id="progressMsg">Đang khởi tạo kết nối...</span>
+            <span class="progress-pct" id="progressPct">...</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill indeterminate" id="progressFill"></div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-ghost" id="btnCancelConnect">Hủy kết nối</button>
+        </div>
+      </div>
+
+      <!-- 3. Deferral / Queue Card Panel -->
+      <div class="panel" id="panelCard">
+        <div class="eyebrow">HÀNG CHỜ &amp; XÁC THỰC</div>
+        <h2 class="title" id="cardTitle">Đang xác thực kết nối</h2>
+        <div class="card-body" id="cardBody">Vui lòng chờ máy chủ xử lý...</div>
+        <div class="actions" id="cardActions">
+          <button class="btn btn-ghost" id="btnCancelCard">Hủy</button>
+        </div>
+      </div>
+
+      <!-- 4. Error / Kick / Ban Panel -->
+      <div class="panel" id="panelError">
+        <div class="eyebrow" style="color: #f87171;">NGẮT KẾT NỐI MÁY CHỦ</div>
+        <h2 class="title">Không thể kết nối</h2>
+        <div class="error-box" id="errorMessage">Đã ngắt kết nối khỏi máy chủ.</div>
+        <div class="actions">
+          <button class="btn btn-primary" id="btnRetryError">Thử kết nối lại</button>
+          <button class="btn btn-ghost" id="btnExitError">Thoát về DFive Launcher</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div>DFive Client • Dual Fate Roleplay</div>
+      <div>Nhấn <span class="kbd">F8</span> để mở Console kỹ thuật</div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const MAIN_SERVER = 'play.aststudio.online:30120';
+
+      const panels = {
+        idle: document.getElementById('panelIdle'),
+        connecting: document.getElementById('panelConnecting'),
+        card: document.getElementById('panelCard'),
+        error: document.getElementById('panelError')
+      };
+
+      const progressMsg = document.getElementById('progressMsg');
+      const progressPct = document.getElementById('progressPct');
+      const progressFill = document.getElementById('progressFill');
+      const errorMessage = document.getElementById('errorMessage');
+      const cardTitle = document.getElementById('cardTitle');
+      const cardBody = document.getElementById('cardBody');
+      const cardActions = document.getElementById('cardActions');
+      const statusDot = document.getElementById('statusDot');
+
+      let activeCardToken = '';
+
+      function showPanel(name) {
+        Object.keys(panels).forEach((k) => {
+          panels[k].classList.toggle('active', k === name);
+        });
+        if (name === 'error') {
+          statusDot.style.background = 'var(--status-offline)';
+          statusDot.style.boxShadow = '0 0 10px var(--status-offline)';
+        } else if (name === 'connecting' || name === 'card') {
+          statusDot.style.background = 'var(--status-warn)';
+          statusDot.style.boxShadow = '0 0 10px var(--status-warn)';
+        } else {
+          statusDot.style.background = 'var(--status-online)';
+          statusDot.style.boxShadow = '0 0 10px var(--status-online)';
+        }
+      }
+
+      function nativeCall(name, arg) {
+        try {
+          if (typeof window.invokeNative === 'function') {
+            window.invokeNative(name, arg !== undefined ? String(arg) : '');
+          }
+        } catch (e) {
+          console.error('[DFiveUI] invokeNative failed:', name, e);
+        }
+      }
+
+      function connectMainServer() {
+        showPanel('connecting');
+        progressMsg.textContent = 'Đang kết nối tới ' + MAIN_SERVER + '...';
+        progressPct.textContent = '...';
+        progressFill.classList.add('indeterminate');
+        progressFill.style.width = '35%';
+        nativeCall('connectTo', MAIN_SERVER);
+      }
+
+      function exitToLauncher() {
+        nativeCall('exit', '');
+        setTimeout(() => nativeCall('quit', ''), 200);
+      }
+
+      document.getElementById('btnReconnect').addEventListener('click', connectMainServer);
+      document.getElementById('btnRetryError').addEventListener('click', connectMainServer);
+      document.getElementById('btnExitIdle').addEventListener('click', exitToLauncher);
+      document.getElementById('btnExitError').addEventListener('click', exitToLauncher);
+      document.getElementById('btnCancelConnect').addEventListener('click', () => {
+        nativeCall('cancelDefer', '');
+        showPanel('idle');
+      });
+      document.getElementById('btnCancelCard').addEventListener('click', () => {
+        nativeCall('cancelDefer', '');
+        showPanel('idle');
+      });
+
+      function extractCardText(node) {
+        if (!node) return '';
+        if (typeof node === 'string') return node;
+        let out = [];
+        if (node.text) out.push(node.text);
+        if (Array.isArray(node.body)) {
+          node.body.forEach((child) => {
+            const t = extractCardText(child);
+            if (t) out.push(t);
+          });
+        }
+        if (Array.isArray(node.items)) {
+          node.items.forEach((child) => {
+            const t = extractCardText(child);
+            if (t) out.push(t);
+          });
+        }
+        return out.join('\n');
+      }
+
+      // Listen to Cfx C++ mpMenu PostFrameMessage events
+      window.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+
+        switch (msg.type) {
+          case 'connecting':
+          case 'connectTo': {
+            showPanel('connecting');
+            progressMsg.textContent = 'Đang kết nối tới máy chủ Dual Fate Roleplay...';
+            progressPct.textContent = '...';
+            progressFill.classList.add('indeterminate');
+            break;
+          }
+          case 'connectStatus': {
+            showPanel('connecting');
+            const d = msg.data || {};
+            if (d.message) progressMsg.textContent = d.message;
+            if (typeof d.total === 'number' && d.total > 0 && typeof d.count === 'number') {
+              const pct = Math.max(0, Math.min(100, Math.round((d.count / d.total) * 100)));
+              progressFill.classList.remove('indeterminate');
+              progressFill.style.width = pct + '%';
+              progressPct.textContent = pct + '%';
+            } else {
+              progressFill.classList.add('indeterminate');
+              progressPct.textContent = '...';
+            }
+            break;
+          }
+          case 'connectCard': {
+            showPanel('card');
+            const d = msg.data || {};
+            activeCardToken = d.token || '';
+            let parsed = null;
+            try {
+              parsed = typeof d.card === 'string' ? JSON.parse(d.card) : d.card;
+            } catch (_) {}
+            cardTitle.textContent = (parsed && parsed.title) || 'Xác thực máy chủ';
+            cardBody.textContent = (parsed && extractCardText(parsed)) || 'Vui lòng chờ máy chủ xác nhận...';
+            cardActions.innerHTML = '';
+            if (parsed && Array.isArray(parsed.actions)) {
+              parsed.actions.forEach((act) => {
+                const btn = document.createElement('button');
+                btn.className = 'btn btn-primary';
+                btn.textContent = act.title || 'Xác nhận';
+                btn.addEventListener('click', () => {
+                  nativeCall('submitCardResponse', JSON.stringify({
+                    data: act.data || {},
+                    token: activeCardToken
+                  }));
+                  showPanel('connecting');
+                });
+                cardActions.appendChild(btn);
+              });
+            }
+            const cancelBtn = document.createElement('button');
+            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.textContent = 'Hủy';
+            cancelBtn.addEventListener('click', () => {
+              nativeCall('cancelDefer', '');
+              showPanel('idle');
+            });
+            cardActions.appendChild(cancelBtn);
+            break;
+          }
+          case 'connectFailed': {
+            showPanel('error');
+            errorMessage.textContent = msg.message || 'Không thể kết nối tới máy chủ Dual Fate Roleplay.';
+            break;
+          }
+          case 'backfillServerInfo':
+          case 'disconnect': {
+            showPanel('idle');
+            break;
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
