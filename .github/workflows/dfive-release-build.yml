@@ -46,6 +46,27 @@ jobs:
         run: |
           py -m pip install --upgrade pip setuptools
 
+      - name: Inject DFive version (cfx_version.h)
+        shell: pwsh
+        run: |
+          $shortSha = "${{ github.sha }}".Substring(0, 9)
+          $runNum = "${{ github.run_number }}"
+          $verTag = "${{ inputs.version }}"
+          if (-not $verTag) {
+            $dateTag = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
+            $verTag = "v$dateTag-$shortSha"
+          }
+          $gitDesc = "${{ github.ref_name }} $verTag (run.$runNum) win32"
+          $versionHeader = @(
+            '#pragma once'
+            "#define GIT_DESCRIPTION `"$gitDesc`""
+            "#define GIT_TAG `"v1.0.0.$runNum`""
+            "#define BUILD_ID `"dfive-$runNum-$shortSha`""
+          ) -join "`n"
+          $headerPath = Join-Path $env:ROOT_REPO 'code\shared\cfx_version.h'
+          [System.IO.File]::WriteAllText($headerPath, "$versionHeader`n", [System.Text.Encoding]::ASCII)
+          Get-Content $headerPath
+
       - name: Compile DFive Client (Release)
         shell: bash
         run: |
@@ -137,6 +158,27 @@ jobs:
         run: |
           py -m pip install --upgrade pip setuptools
 
+      - name: Inject DFive version (cfx_version.h)
+        shell: pwsh
+        run: |
+          $shortSha = "${{ github.sha }}".Substring(0, 9)
+          $runNum = "${{ github.run_number }}"
+          $verTag = "${{ inputs.version }}"
+          if (-not $verTag) {
+            $dateTag = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
+            $verTag = "v$dateTag-$shortSha"
+          }
+          $gitDesc = "${{ github.ref_name }} $verTag (run.$runNum) win32"
+          $versionHeader = @(
+            '#pragma once'
+            "#define GIT_DESCRIPTION `"$gitDesc`""
+            "#define GIT_TAG `"v1.0.0.$runNum`""
+            "#define BUILD_ID `"dfive-$runNum-$shortSha`""
+          ) -join "`n"
+          $headerPath = Join-Path $env:ROOT_REPO 'code\shared\cfx_version.h'
+          [System.IO.File]::WriteAllText($headerPath, "$versionHeader`n", [System.Text.Encoding]::ASCII)
+          Get-Content $headerPath
+
       - name: Compile DFive FXServer (Release)
         shell: bash
         run: |
@@ -212,10 +254,17 @@ jobs:
             $proc.Kill()
             throw "FXServer.exe --version timed out after 30s"
           }
-          if (Test-Path $outFile) { Get-Content $outFile }
-          if (Test-Path $errFile) { Get-Content $errFile }
-          if ($proc.ExitCode -ne 0) {
-            throw "FXServer.exe --version exited with code $($proc.ExitCode)"
+          $stdout = if (Test-Path $outFile) { Get-Content -Path $outFile -Raw } else { "" }
+          $stderr = if (Test-Path $errFile) { Get-Content -Path $errFile -Raw } else { "" }
+          $combined = "$stdout`n$stderr"
+          if ($stdout) { Write-Host $stdout }
+          if ($stderr) { Write-Host $stderr }
+          Write-Host "FXServer.exe --version exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -notin @(0, 1)) {
+            throw "FXServer.exe --version exited with unexpected code $($proc.ExitCode)"
+          }
+          if ($combined -notmatch 'DFive FXServer' -or $combined -notmatch 'Build date:') {
+            throw "FXServer.exe --version output did not contain expected 'DFive FXServer' and 'Build date:' banner."
           }
 
   publish_release:
