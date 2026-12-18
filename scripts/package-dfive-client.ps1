@@ -180,6 +180,13 @@ try {
 
             $filtered = @($components | Where-Object { $blockedComponents -notcontains $_ })
 
+            # Register open-source 'sticky' fallback required by EarlyMode_Init -> LoadComponent("adhesive")
+            $stickyDll = Get-ChildItem -Path $StageDir -Filter 'sticky.dll' -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($stickyDll -and ($filtered -notcontains 'sticky')) {
+                $filtered += 'sticky'
+                Write-Host "Registered open-source 'sticky' fallback in client components.json."
+            }
+
             # Register dfive:guard automatically if compiled into this build
             $guardDll = Get-ChildItem -Path $StageDir -Filter 'dfive-guard.dll' -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($guardDll -and ($filtered -notcontains 'dfive:guard')) {
