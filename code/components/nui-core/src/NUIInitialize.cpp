@@ -1562,7 +1562,11 @@ void Initialize(nui::GameInterface* gi)
 		CefSettings cSettings;
 
 		cSettings.multi_threaded_message_loop = true;
+#if defined(_DEBUG)
 		cSettings.remote_debugging_port = 13172;
+#else
+		cSettings.remote_debugging_port = (getenv("DFIVE_DEV_MODE") != nullptr) ? 13172 : 0;
+#endif
 		cSettings.windowless_rendering_enabled = true;
 		cSettings.log_severity = LOGSEVERITY_DEFAULT;
 		cSettings.background_color = 0;

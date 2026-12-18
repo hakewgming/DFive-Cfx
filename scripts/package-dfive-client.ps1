@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Packages DFive Client (or DFive FXServer) Release runtime into dist/, creates a .zip archive,
-    and generates manifest.json with version + SHA-256 hashes for Launcher_DFive integrity check & auto-update.
+    strips proprietary/unsafe plugins (svadhesive, adhesive, asi-five/scripthookv on Release),
+    and generates signed manifest.json with version + SHA-256 hashes for Launcher_DFive integrity check & auto-update.
 #>
 [CmdletBinding()]
 param(
@@ -14,10 +15,73 @@ param(
 
     [string]$OutputRoot = 'dist',
 
-    [string]$DownloadBaseUrl = ''
+    [string]$DownloadBaseUrl = '',
+
+    [switch]$AllowAsiPlugins
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Sign-ManifestPayload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PayloadJson,
+        [string]$PrivateKeyInput
+    )
+
+    if (-not $PrivateKeyInput) {
+        Write-Warning "DFIVE_MANIFEST_PRIVATE_KEY is not set. Manifest will be generated WITHOUT a digital signature (dev/test mode)."
+        return $null
+    }
+
+    $pemText = $PrivateKeyInput.Trim()
+    if (Test-Path -LiteralPath $pemText -ErrorAction SilentlyContinue) {
+        $pemText = Get-Content -LiteralPath $pemText -Raw
+    } elseif ($pemText -notmatch '-----BEGIN ') {
+        # Support base64-encoded PEM in CI secrets
+        try {
+            $decoded = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($pemText))
+            if ($decoded -match '-----BEGIN ') {
+                $pemText = $decoded
+            }
+        } catch {
+            # Leave as-is for PEM parser to report clearly
+        }
+    }
+
+    $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes($PayloadJson)
+
+    if ($pemText -match 'BEGIN (EC )?PRIVATE KEY' -and $pemText -notmatch 'RSA PRIVATE KEY') {
+        try {
+            $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+            $ecdsa.ImportFromPem($pemText)
+            $sigBytes = $ecdsa.SignData($payloadBytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+            $ecdsa.Dispose()
+            return [ordered]@{
+                algorithm = 'ECDSA-SHA256'
+                value     = [System.Convert]::ToBase64String($sigBytes)
+            }
+        } catch {
+            # Fall through to RSA for generic PKCS#8 PRIVATE KEY
+        }
+    }
+
+    $rsa = [System.Security.Cryptography.RSA]::Create()
+    try {
+        $rsa.ImportFromPem($pemText)
+        $sigBytes = $rsa.SignData(
+            $payloadBytes,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+            [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
+        )
+        return [ordered]@{
+            algorithm = 'RSA-SHA256'
+            value     = [System.Convert]::ToBase64String($sigBytes)
+        }
+    } finally {
+        $rsa.Dispose()
+    }
+}
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $RepoRoot
@@ -85,6 +149,47 @@ try {
             New-Item -ItemType Directory -Force -Path $destParent | Out-Null
         }
         Copy-Item -Path $file.FullName -Destination $destPath -Force
+    }
+
+    if ($Target -eq 'client') {
+        # Ensure components.json exists in client package
+        $clientComponentsDest = Join-Path $StageDir 'components.json'
+        $clientComponentsSrc = Join-Path $RepoRoot 'data\client\components.json'
+        if (-not (Test-Path $clientComponentsDest) -and (Test-Path $clientComponentsSrc)) {
+            Copy-Item -Path $clientComponentsSrc -Destination $clientComponentsDest -Force
+        }
+
+        if (Test-Path $clientComponentsDest) {
+            $components = @((Get-Content -Path $clientComponentsDest -Raw | ConvertFrom-Json))
+            # Always strip proprietary adhesive in open-source build
+            $blockedComponents = @('adhesive')
+
+            if (-not $AllowAsiPlugins) {
+                Write-Host "Release hardening: stripping asi-five & scripthookv from client package (pass -AllowAsiPlugins for dev)."
+                $blockedComponents += @('asi:five', 'asi-five', 'scripthookv')
+
+                foreach ($blockedDll in @('asi-five.dll', 'scripthookv.dll')) {
+                    Get-ChildItem -Path $StageDir -Filter $blockedDll -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                        Write-Host "  Removed $($_.FullName)"
+                        Remove-Item -Force $_.FullName
+                    }
+                }
+            } else {
+                Write-Warning "Dev mode (-AllowAsiPlugins): keeping asi-five / scripthookv in client package."
+            }
+
+            $filtered = @($components | Where-Object { $blockedComponents -notcontains $_ })
+
+            # Register dfive:guard automatically if compiled into this build
+            $guardDll = Get-ChildItem -Path $StageDir -Filter 'dfive-guard.dll' -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($guardDll -and ($filtered -notcontains 'dfive:guard')) {
+                $filtered += 'dfive:guard'
+                Write-Host "Registered dfive:guard in client components.json."
+            }
+
+            $filteredJson = $filtered | ConvertTo-Json -Depth 3
+            [System.IO.File]::WriteAllText($clientComponentsDest, $filteredJson, [System.Text.UTF8Encoding]::new($false))
+        }
     }
 
     if ($Target -eq 'server') {
@@ -155,13 +260,29 @@ try {
         $ArchiveObj['url'] = "$($DownloadBaseUrl.TrimEnd('/'))/$ZipName"
     }
 
+    $ManifestPayload = [ordered]@{
+        product        = $PackageName
+        version        = $Version
+        commit         = $GitSha
+        builtAt        = (Get-Date).ToUniversalTime().ToString('o')
+        asiPluginsMode = if ($Target -eq 'client') { if ($AllowAsiPlugins) { 'dev-allowed' } else { 'release-blocked' } } else { 'n/a' }
+        archive        = $ArchiveObj
+        files          = $FileEntries
+    }
+
+    # Sign canonical compact JSON payload (without signature field) for Launcher_DFive verification
+    $CanonicalPayloadJson = $ManifestPayload | ConvertTo-Json -Depth 5 -Compress
+    $SignatureObj = Sign-ManifestPayload -PayloadJson $CanonicalPayloadJson -PrivateKeyInput $env:DFIVE_MANIFEST_PRIVATE_KEY
+
     $Manifest = [ordered]@{
-        product = $PackageName
-        version = $Version
-        commit  = $GitSha
-        builtAt = (Get-Date).ToUniversalTime().ToString('o')
-        archive = $ArchiveObj
-        files   = $FileEntries
+        product        = $ManifestPayload.product
+        version        = $ManifestPayload.version
+        commit         = $ManifestPayload.commit
+        builtAt        = $ManifestPayload.builtAt
+        asiPluginsMode = $ManifestPayload.asiPluginsMode
+        archive        = $ManifestPayload.archive
+        files          = $ManifestPayload.files
+        signature      = $SignatureObj
     }
 
     $ManifestJson = $Manifest | ConvertTo-Json -Depth 5
@@ -174,7 +295,7 @@ try {
     Write-Host "Done! Output:"
     Write-Host "  Runtime folder : $StageDir"
     Write-Host "  Archive (.zip) : $ZipPath ($([math]::Round($ZipInfo.Length / 1MB, 2)) MB)"
-    Write-Host "  Manifest       : $RootManifestPath ($($FileEntries.Count) files)"
+    Write-Host "  Manifest       : $RootManifestPath ($($FileEntries.Count) files, signed=$($null -ne $SignatureObj))"
 }
 finally {
     Pop-Location

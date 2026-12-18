@@ -109,6 +109,8 @@ jobs:
 
       - name: Package DFiveClient.zip & manifest.json
         shell: pwsh
+        env:
+          DFIVE_MANIFEST_PRIVATE_KEY: ${{ secrets.DFIVE_MANIFEST_PRIVATE_KEY }}
         run: |
           cd $env:ROOT_REPO
           $ver = "${{ inputs.version }}"
@@ -221,6 +223,8 @@ jobs:
 
       - name: Package DFiveFXServer.zip & server-manifest.json
         shell: pwsh
+        env:
+          DFIVE_MANIFEST_PRIVATE_KEY: ${{ secrets.DFIVE_MANIFEST_PRIVATE_KEY }}
         run: |
           cd $env:ROOT_REPO
           $ver = "${{ inputs.version }}"

@@ -221,5 +221,8 @@ db.json
 *.sqlite3
 *.db
 *.sql
+!dfive/sql/*.sql
 server.cfg
-server-private.cfg
+server-private.cfg
+server-security.cfg
+dfive/resources/dfive_anticheat/logs/

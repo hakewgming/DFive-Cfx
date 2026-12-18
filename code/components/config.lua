@@ -49,6 +49,7 @@ else
 	
 	if _OPTIONS['game'] == 'five' then
 		component 'fxdk-main'
+		component 'dfive-guard'
 	end
 	
 	component 'conhost-v2'

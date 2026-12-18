@@ -1,0 +1,70 @@
+# ============================================================================
+# DFive-Cfx — FXServer & OneSync Security Configuration (Example)
+# Sao chép thành `server-security.cfg`, điền các secret thật (KHÔNG commit lên Git),
+# và thêm dòng `exec server-security.cfg` vào `server.cfg`.
+# Tương thích hoàn toàn khi chạy bản open-source không có `svadhesive`.
+# ============================================================================
+
+# --- 1. FXServer / OneSync Hardening Convars ---
+
+# Chặn client tự tạo entity ngoài luồng server (strict: chỉ server được phép tạo)
+set sv_entityLockdown strict
+
+# Chặn/lọc yêu cầu cướp quyền điều khiển entity từ client khác
+# Mức 2: cân bằng tốt cho RP (khuyến nghị); nâng lên mức 4 để khóa chặt tối đa nếu toàn bộ script đã chuẩn server-side
+set sv_filterRequestControl 2
+
+# Tắt âm thanh mạng hóa từ client (chống troll/spam âm thanh toàn map)
+set sv_enableNetworkedSounds false
+
+# Tắt nổ điện thoại mạng hóa từ client
+set sv_enableNetworkedPhoneExplosions false
+
+# Tắt đồng bộ script entity states từ client
+set sv_enableNetworkedScriptEntityStates false
+
+# Chặn mod file game client (level 2: chặn toàn bộ mod client; dùng mức 1 nếu cần cho phép mod âm thanh/đồ họa nhẹ)
+set sv_pureLevel 2
+
+# Cấm ScriptHook / .asi plugin kết nối vào server
+set sv_scriptHookAllowed 0
+
+# Tắt client replay recording (giảm bề mặt tấn công bộ nhớ & crash exploit)
+set sv_disableClientReplays true
+
+# --- 2. DFive Super Anti-Cheat Convars (SERVER-ONLY) ---
+
+# Framework: auto | qbcore | esx | qbx | standalone
+set dfive_ac_framework "auto"
+
+# Chế độ Log-only (1 = chỉ ghi log + Flag Queue + Discord Staff, KHÔNG auto-kick/ban khi mới mở server thật)
+# Đổi sang 0 khi đã tinh chỉnh xong ngưỡng cho sản phẩm thật
+set dfive_ac_log_only 1
+
+# Chế độ Dev (1 = nới lỏng vé dfive_bridge & heartbeat C++ khi test localhost; LUÔN đặt 0 trên server thật)
+set dfive_ac_dev_mode 0
+
+# --- 3. Vé kết nối dfive_bridge (300s TTL) ---
+set dfive_bridge_require_ticket 1
+set dfive_bridge_ticket_ttl 300
+set dfive_bridge_ticket_secret "REPLACE_WITH_64_CHAR_RANDOM_HMAC_SECRET"
+
+# --- 4. C++ dfive-guard Heartbeat ---
+set dfive_guard_heartbeat 1
+set dfive_guard_hmac_key "REPLACE_WITH_SHARED_DFIVE_GUARD_HMAC_KEY"
+
+# --- 5. Loopback Admin API (CHỈ 127.0.0.1:40120, không đi qua Caddy public) ---
+set dfive_admin_api_enabled 1
+set dfive_admin_api_url "http://127.0.0.1:40120"
+set dfive_admin_internal_key "REPLACE_WITH_STRONG_LOOPBACK_INTERNAL_KEY"
+
+# --- 6. Dual Discord Webhooks (SERVER-ONLY — tuyệt đối không đưa xuống client) ---
+set dfive_server_name "DFive — Dual Fate Roleplay"
+# Kênh riêng Admin (chi tiết bằng chứng, identifiers, coords, ping, cờ HWID ban-evasion)
+set dfive_ac_staff_webhook ""
+# Kênh Ban-Wall công khai (răn đe, tự động lọc bỏ IP/token nhạy cảm)
+set dfive_ac_public_webhook ""
+set dfive_ac_screenshots 0
+
+# --- 7. Khởi chạy resource Anti-Cheat (đặt sau framework QBCore/ESX/QBX) ---
+ensure dfive_anticheat
