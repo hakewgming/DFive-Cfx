@@ -446,6 +446,7 @@
       const statusDot = document.getElementById('statusDot');
 
       let activeCardToken = '';
+      let isConnecting = false;
 
       function showPanel(name) {
         Object.keys(panels).forEach((k) => {
@@ -473,13 +474,19 @@
         }
       }
 
-      function connectMainServer() {
+      function connectToHost(host) {
+        const target = (host && String(host).trim()) || MAIN_SERVER;
+        isConnecting = true;
         showPanel('connecting');
-        progressMsg.textContent = 'Đang kết nối tới ' + MAIN_SERVER + '...';
+        progressMsg.textContent = 'Đang kết nối tới ' + target + '...';
         progressPct.textContent = '...';
         progressFill.classList.add('indeterminate');
         progressFill.style.width = '35%';
-        nativeCall('connectTo', MAIN_SERVER);
+        nativeCall('connectTo', target);
+      }
+
+      function connectMainServer() {
+        connectToHost(MAIN_SERVER);
       }
 
       function exitToLauncher() {
@@ -492,10 +499,12 @@
       document.getElementById('btnExitIdle').addEventListener('click', exitToLauncher);
       document.getElementById('btnExitError').addEventListener('click', exitToLauncher);
       document.getElementById('btnCancelConnect').addEventListener('click', () => {
+        isConnecting = false;
         nativeCall('cancelDefer', '');
         showPanel('idle');
       });
       document.getElementById('btnCancelCard').addEventListener('click', () => {
+        isConnecting = false;
         nativeCall('cancelDefer', '');
         showPanel('idle');
       });
@@ -526,8 +535,15 @@
         if (!msg || typeof msg !== 'object') return;
 
         switch (msg.type) {
-          case 'connecting':
           case 'connectTo': {
+            const host = msg.hostnameStr || MAIN_SERVER;
+            if (!isConnecting) {
+              connectToHost(host);
+            }
+            break;
+          }
+          case 'connecting': {
+            isConnecting = true;
             showPanel('connecting');
             progressMsg.textContent = 'Đang kết nối tới máy chủ Dual Fate Roleplay...';
             progressPct.textContent = '...';
@@ -579,6 +595,7 @@
             cancelBtn.className = 'btn btn-ghost';
             cancelBtn.textContent = 'Hủy';
             cancelBtn.addEventListener('click', () => {
+              isConnecting = false;
               nativeCall('cancelDefer', '');
               showPanel('idle');
             });
@@ -586,17 +603,28 @@
             break;
           }
           case 'connectFailed': {
+            isConnecting = false;
             showPanel('error');
             errorMessage.textContent = msg.message || 'Không thể kết nối tới máy chủ Dual Fate Roleplay.';
             break;
           }
-          case 'backfillServerInfo':
           case 'disconnect': {
+            isConnecting = false;
             showPanel('idle');
             break;
           }
         }
       });
+
+      // CRITICAL Cfx handshake:
+      // 1. Mark message handler ready and replay queued C++ frameCall messages (e.g. CLI +connect).
+      // 2. Invoke 'getMinModeInfo' so Cfx calls UiDone() + ShowWindow(hWnd, SW_SHOW) + SetForegroundWindow(hWnd).
+      //    Without 'getMinModeInfo', GTA V stays hidden in the background forever!
+      window.nuiInternalHandledMessages = true;
+      if (typeof window.nuiInternalCallMessages === 'function') {
+        window.nuiInternalCallMessages();
+      }
+      nativeCall('getMinModeInfo', '');
     })();
   </script>
 </body>

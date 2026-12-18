@@ -208,7 +208,22 @@ try {
                 Copy-Item -Path (Join-Path $customUiDir 'app\*') -Destination (Join-Path $uiTempStage 'app') -Recurse -Force
                 $targetUiZip = Join-Path $citizenDir 'ui.zip'
                 if (Test-Path $targetUiZip) { Remove-Item -Force $targetUiZip }
-                Compress-Archive -Path (Join-Path $uiTempStage '*') -DestinationPath $targetUiZip -CompressionLevel Optimal -Force
+                Add-Type -AssemblyName System.IO.Compression
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zipArchive = [System.IO.Compression.ZipFile]::Open($targetUiZip, [System.IO.Compression.ZipArchiveMode]::Create)
+                try {
+                    Get-ChildItem -Path $uiTempStage -File -Recurse | ForEach-Object {
+                        $entryName = $_.FullName.Substring($uiTempStage.Length + 1).Replace('\', '/')
+                        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                            $zipArchive,
+                            $_.FullName,
+                            $entryName,
+                            [System.IO.Compression.CompressionLevel]::Optimal
+                        ) | Out-Null
+                    }
+                } finally {
+                    $zipArchive.Dispose()
+                }
             } finally {
                 if (Test-Path $uiTempStage) { Remove-Item -Recurse -Force $uiTempStage -ErrorAction SilentlyContinue }
             }
