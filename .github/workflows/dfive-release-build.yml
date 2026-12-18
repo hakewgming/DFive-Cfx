@@ -1,45 +1,183 @@
 name: Build DFive Client & FXServer (Windows Release)
 
 on:
+  push:
+    branches:
+      - dfive-custom
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSES/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'dfive/**'
+  pull_request:
+    branches:
+      - dfive-custom
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSES/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'dfive/**'
   workflow_dispatch:
     inputs:
+      build_client:
+        description: 'Build DFive Client (five Release)'
+        type: boolean
+        default: true
+      build_server:
+        description: 'Build DFive FXServer (server Release)'
+        type: boolean
+        default: false
       version:
         description: 'Release version tag (leave empty for auto date-sha)'
         required: false
         default: ''
       publish_release:
-        description: 'Publish artifacts to GitHub Releases for direct download & auto-update'
+        description: 'Publish built artifacts to GitHub Releases'
         type: boolean
         default: true
+
+# Automatically cancel older in-progress runs on the same branch/ref
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
+  # Fast path-filter job (~5s) to decide whether Client and/or FXServer need rebuilding
+  detect_changes:
+    name: Detect Changed Targets
+    runs-on: ubuntu-latest
+    outputs:
+      client: ${{ steps.decide.outputs.client }}
+      server: ${{ steps.decide.outputs.server }}
+    steps:
+      - name: Checkout (shallow)
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Filter changed paths
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            client:
+              - 'code/client/**'
+              - 'code/components/**'
+              - 'code/shared/**'
+              - 'code/premake5.lua'
+              - 'data/client/**'
+              - 'data/shared/**'
+              - 'ext/**'
+              - 'vendor/**'
+              - 'fxd.*'
+              - 'prebuild*.cmd'
+              - 'scripts/package-dfive-client.ps1'
+              - '.github/workflows/dfive-release-build.yml'
+            server:
+              - 'code/server/**'
+              - 'code/components/citizen-server-*/**'
+              - 'code/components/conhost-server/**'
+              - 'code/components/scripting-server/**'
+              - 'code/components/vfs-impl-server/**'
+              - 'code/components/voip-server-mumble/**'
+              - 'code/components/net*/**'
+              - 'code/shared/**'
+              - 'code/premake5.lua'
+              - 'data/server*/**'
+              - 'data/shared/**'
+              - 'vendor/**'
+              - 'fxd.*'
+              - 'prebuild*.cmd'
+              - 'scripts/package-dfive-client.ps1'
+              - '.github/workflows/dfive-release-build.yml'
+
+      - name: Decide build targets
+        id: decide
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "client=${{ inputs.build_client }}" >> "$GITHUB_OUTPUT"
+            echo "server=${{ inputs.build_server }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "client=${{ steps.filter.outputs.client }}" >> "$GITHUB_OUTPUT"
+            echo "server=${{ steps.filter.outputs.server }}" >> "$GITHUB_OUTPUT"
+          fi
+
   build_client:
     name: Build DFive Client (five Release)
+    needs: [detect_changes]
+    if: ${{ needs.detect_changes.outputs.client == 'true' }}
+    # SELF-HOSTED: change to `[self-hosted, windows, x64]` when moving to a personal PC / Windows VPS
     runs-on: windows-2022
     timeout-minutes: 120
     env:
       PROGRAM: five
     steps:
-      - name: Checkout repository & submodules to C:\b\five
+      # Lightweight sparse checkout in $GITHUB_WORKSPACE solely for actions/cache hashFiles() keys
+      - name: Checkout cache-key metadata (shallow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            fxd.ps1
+            prebuild.cmd
+            .gitmodules
+            vendor/cef/cef_build_name.txt
+
+      - name: Cache CEF archive (fxd get-chrome)
+        uses: actions/cache@v4
+        with:
+          path: C:/b/five/code/build/*.zip
+          key: cef-five-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            cef-five-${{ runner.os }}-
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-five-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            nuget-five-${{ runner.os }}-
+
+      - name: Cache Yarn & pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/Yarn/Cache
+            ~/AppData/Local/pip/Cache
+          key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            yarn-pip-${{ runner.os }}-
+
+      - name: Checkout repository & shallow submodules to C:\b\five
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ROOT_REPO="C:/b/five"
-          JOB_SLOTS=$(nproc --all)
           echo "ROOT_REPO=$ROOT_REPO" >> "$GITHUB_ENV"
-          echo "JOB_SLOTS=$JOB_SLOTS" >> "$GITHUB_ENV"
 
           mkdir -p "$ROOT_REPO" && cd "$ROOT_REPO"
-          git init .
-          git config core.symlinks true
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ ! -d ".git" ]; then
+            git init .
+            git config core.symlinks true
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          else
+            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
           git fetch origin "${GITHUB_SHA}" --depth=1
-          git checkout -b "${GITHUB_REF_NAME}" FETCH_HEAD
-          git submodule update --jobs="$JOB_SLOTS" --init --depth=1
+          git checkout -B "${GITHUB_REF_NAME}" FETCH_HEAD
+          git submodule update --jobs=16 --init --depth 1
 
       - name: Prepare Python setuptools
         shell: pwsh
@@ -132,28 +270,69 @@ jobs:
 
   build_server:
     name: Build DFive FXServer (server Release)
+    needs: [detect_changes]
+    if: ${{ needs.detect_changes.outputs.server == 'true' }}
+    # SELF-HOSTED: change to `[self-hosted, windows, x64]` when moving to a personal PC / Windows VPS
     runs-on: windows-2022
     timeout-minutes: 120
     env:
       PROGRAM: server
     steps:
-      - name: Checkout repository & submodules to C:\b\server
+      - name: Checkout cache-key metadata (shallow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            fxd.ps1
+            prebuild.cmd
+            .gitmodules
+            vendor/cef/cef_build_name.txt
+
+      - name: Cache CEF archive (fxd get-chrome)
+        uses: actions/cache@v4
+        with:
+          path: C:/b/server/code/build/*.zip
+          key: cef-server-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            cef-server-${{ runner.os }}-
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-server-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            nuget-server-${{ runner.os }}-
+
+      - name: Cache Yarn & pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/Yarn/Cache
+            ~/AppData/Local/pip/Cache
+          key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            yarn-pip-${{ runner.os }}-
+
+      - name: Checkout repository & shallow submodules to C:\b\server
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ROOT_REPO="C:/b/server"
-          JOB_SLOTS=$(nproc --all)
           echo "ROOT_REPO=$ROOT_REPO" >> "$GITHUB_ENV"
-          echo "JOB_SLOTS=$JOB_SLOTS" >> "$GITHUB_ENV"
 
           mkdir -p "$ROOT_REPO" && cd "$ROOT_REPO"
-          git init .
-          git config core.symlinks true
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ ! -d ".git" ]; then
+            git init .
+            git config core.symlinks true
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          else
+            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
           git fetch origin "${GITHUB_SHA}" --depth=1
-          git checkout -b "${GITHUB_REF_NAME}" FETCH_HEAD
-          git submodule update --jobs="$JOB_SLOTS" --init --depth=1
+          git checkout -B "${GITHUB_REF_NAME}" FETCH_HEAD
+          git submodule update --jobs=16 --init --depth 1
 
       - name: Prepare Python setuptools
         shell: pwsh
@@ -273,17 +452,28 @@ jobs:
 
   publish_release:
     name: Publish GitHub Release
-    needs: [build_client, build_server]
-    if: ${{ inputs.publish_release != false }}
+    needs: [detect_changes, build_client, build_server]
+    if: >-
+      ${{
+        !cancelled() &&
+        github.event_name == 'workflow_dispatch' &&
+        inputs.publish_release != false &&
+        (needs.build_client.result == 'success' || needs.build_server.result == 'success') &&
+        needs.build_client.result != 'failure' &&
+        needs.build_server.result != 'failure'
+      }}
+    # SELF-HOSTED: keep `ubuntu-latest` (fast ~15s) or switch to `self-hosted` if preferred
     runs-on: ubuntu-latest
     steps:
       - name: Download Client artifact
+        if: ${{ needs.build_client.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: DFiveClient-Release
           path: release-assets
 
       - name: Download Server artifact
+        if: ${{ needs.build_server.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: DFiveFXServer-Release
@@ -304,5 +494,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "DFive-Cfx ${TAG}" \
-            --notes "Bản build Release tự động (DFive Client + DFive FXServer) từ commit \`${SHORT_SHA}\` trên nhánh \`${GITHUB_REF_NAME}\`." \
+            --notes "Bản build Release tự động từ commit \`${SHORT_SHA}\` trên nhánh \`${GITHUB_REF_NAME}\` (Client: ${{ needs.build_client.result }}, FXServer: ${{ needs.build_server.result }})." \
             --latest
