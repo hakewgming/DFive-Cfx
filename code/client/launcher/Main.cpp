@@ -837,7 +837,7 @@ int RealMain()
 					minModeManifest->Get("productName", ToNarrow(PRODUCT_NAME)));
 				std::string firstSubtitle = (wcsstr(GetCommandLineW(), L"-switchcl"))
 					? gettext("Transitioning to another build...") 
-					: minModeManifest->Get("productSubtitle", gettext("We're getting there."));
+					: minModeManifest->Get("productSubtitle", "Dual Fate Roleplay");
 
 				std::string lastTitle = firstTitle;
 				std::string lastSubtitle = firstSubtitle;
