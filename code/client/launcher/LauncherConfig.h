@@ -27,7 +27,7 @@
 #define PRODUCT_NAME L"FiveM"
 #define GAME_EXECUTABLE L"GTA5.exe"
 #define CONTENT_NAME "fivereborn"
-#define LINK_PROTOCOL L"fivem"
+#define LINK_PROTOCOL L"dfive"
 #elif defined(IS_RDR3)
 #define PRODUCT_ID CfxState::ProductID::REDM
 #define PRODUCT_NAME L"RedM"
