@@ -618,13 +618,23 @@
 
       // CRITICAL Cfx handshake:
       // 1. Mark message handler ready and replay queued C++ frameCall messages (e.g. CLI +connect).
+      //    NUIClient::OnLoadEnd injects window.nuiInternalCallMessages AFTER inline script parsing,
+      //    so we flush both immediately and on window 'load' + short timer.
       // 2. Invoke 'getMinModeInfo' so Cfx calls UiDone() + ShowWindow(hWnd, SW_SHOW) + SetForegroundWindow(hWnd).
       //    Without 'getMinModeInfo', GTA V stays hidden in the background forever!
-      window.nuiInternalHandledMessages = true;
-      if (typeof window.nuiInternalCallMessages === 'function') {
-        window.nuiInternalCallMessages();
+      function completeNuiHandshake() {
+        window.nuiInternalHandledMessages = true;
+        if (typeof window.nuiInternalCallMessages === 'function') {
+          window.nuiInternalCallMessages();
+        }
+        nativeCall('getMinModeInfo', '');
       }
-      nativeCall('getMinModeInfo', '');
+
+      completeNuiHandshake();
+      window.addEventListener('load', () => {
+        completeNuiHandshake();
+        setTimeout(completeNuiHandshake, 150);
+      });
     })();
   </script>
 </body>
