@@ -177,14 +177,6 @@ jobs:
             exit $MSBUILD_ERROR
           fi
 
-      - name: Verify FXServer binary & version banner
-        shell: pwsh
-        run: |
-          cd $env:ROOT_REPO
-          $exe = "code\bin\server\windows\release\FXServer.exe"
-          if (-not (Test-Path $exe)) { throw "Missing $exe" }
-          & $exe --version
-
       - name: Package DFiveFXServer.zip & server-manifest.json
         shell: pwsh
         run: |
@@ -195,6 +187,26 @@ jobs:
             pwsh ./scripts/package-dfive-client.ps1 -Target server -Version $ver -DownloadBaseUrl $baseUrl
           } else {
             pwsh ./scripts/package-dfive-client.ps1 -Target server -DownloadBaseUrl $baseUrl
+          }
+
+      - name: Verify packaged FXServer binary & version banner
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $stageDir = Join-Path $env:ROOT_REPO "dist\DFiveFXServer"
+          $exe = Join-Path $stageDir "FXServer.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $outFile = Join-Path $env:TEMP "fxserver_version.txt"
+          $errFile = Join-Path $env:TEMP "fxserver_version_err.txt"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--version" -WorkingDirectory $stageDir -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            throw "FXServer.exe --version timed out after 30s"
+          }
+          if (Test-Path $outFile) { Get-Content $outFile }
+          if (Test-Path $errFile) { Get-Content $errFile }
+          if ($proc.ExitCode -ne 0) {
+            throw "FXServer.exe --version exited with code $($proc.ExitCode)"
           }
 
       - name: Upload DFiveFXServer artifacts

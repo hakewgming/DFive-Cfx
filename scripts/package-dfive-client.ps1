@@ -74,11 +74,10 @@ try {
         throw "No runtime files found in $SourceFull"
     }
 
-    Write-Host "Staging $($AllFiles.Count) files for $PackageName ($Version)..."
-
-    $FileEntries = New-Object System.Collections.Generic.List[object]
+    Write-Host "Staging $($AllFiles.Count) build files for $PackageName ($Version)..."
 
     foreach ($file in $AllFiles) {
+        if ($Target -eq 'server' -and $file.Name -ieq 'CitiTest.exe') { continue }
         $relPath = $file.FullName.Substring($SourceFull.Length + 1)
         $destPath = Join-Path $StageDir $relPath
         $destParent = Split-Path -Parent $destPath
@@ -86,12 +85,50 @@ try {
             New-Item -ItemType Directory -Force -Path $destParent | Out-Null
         }
         Copy-Item -Path $file.FullName -Destination $destPath -Force
+    }
 
-        $hash = (Get-FileHash -Path $destPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Target -eq 'server') {
+        $ServerDataDirs = @(
+            'data\shared',
+            'data\redist\crt',
+            'data\server',
+            'data\server_windows',
+            'data\server_windows_release'
+        )
+        foreach ($relData in $ServerDataDirs) {
+            $dataPath = Join-Path $RepoRoot $relData
+            if (Test-Path $dataPath) {
+                Write-Host "Copying server runtime data from $relData..."
+                Copy-Item -Path (Join-Path $dataPath '*') -Destination $StageDir -Recurse -Force
+            }
+        }
+
+        # Remove files not needed or incompatible on downlevel Windows
+        Get-ChildItem -Path $StageDir -Filter '.gitignore' -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Force
+        $dbghelp = Join-Path $StageDir 'dbghelp.dll'
+        if (Test-Path $dbghelp) { Remove-Item -Force $dbghelp }
+
+        # Strip proprietary svadhesive component from components.json for open-source build
+        $componentsJsonPath = Join-Path $StageDir 'components.json'
+        if (Test-Path $componentsJsonPath) {
+            $components = Get-Content -Path $componentsJsonPath -Raw | ConvertFrom-Json
+            $filtered = @($components | Where-Object { $_ -ne 'svadhesive' })
+            $filteredJson = $filtered | ConvertTo-Json -Depth 3
+            [System.IO.File]::WriteAllText($componentsJsonPath, $filteredJson, [System.Text.UTF8Encoding]::new($false))
+        }
+    }
+
+    $StageFull = (Resolve-Path $StageDir).Path.TrimEnd('\', '/')
+    $StagedFiles = Get-ChildItem -Path $StageFull -File -Recurse | Sort-Object FullName
+    $FileEntries = New-Object System.Collections.Generic.List[object]
+
+    foreach ($staged in $StagedFiles) {
+        $relPath = $staged.FullName.Substring($StageFull.Length + 1)
+        $hash = (Get-FileHash -Path $staged.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         $relUnix = $relPath -replace '\\', '/'
         $FileEntries.Add([ordered]@{
             path   = $relUnix
-            size   = $file.Length
+            size   = $staged.Length
             sha256 = $hash
         })
     }
