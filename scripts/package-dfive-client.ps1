@@ -152,16 +152,63 @@ try {
     }
 
     if ($Target -eq 'client') {
-        # Ensure components.json exists in client package
-        $clientComponentsDest = Join-Path $StageDir 'components.json'
-        $clientComponentsSrc = Join-Path $RepoRoot 'data\client\components.json'
-        if (-not (Test-Path $clientComponentsDest) -and (Test-Path $clientComponentsSrc)) {
-            Copy-Item -Path $clientComponentsSrc -Destination $clientComponentsDest -Force
+        $binDir = Join-Path $StageDir 'bin'
+        $cefDir = Join-Path $binDir 'cef'
+        $citizenDir = Join-Path $StageDir 'citizen'
+        New-Item -ItemType Directory -Force -Path $cefDir, $citizenDir | Out-Null
+
+        # 1. Copy shared & client runtime data (citizen/ros, citizen/clr2, citizen/scripting, steam_api64.dll, components.json)
+        foreach ($relData in @('data\shared', 'data\client')) {
+            $dataPath = Join-Path $RepoRoot $relData
+            if (Test-Path $dataPath) {
+                Write-Host "Copying client runtime data from $relData..."
+                Copy-Item -Path (Join-Path $dataPath '*') -Destination $StageDir -Recurse -Force
+            }
         }
 
+        # 2. Copy CEF runtime binaries & resources (matching cfxPackClient.psm1)
+        $cefReleaseDir = Join-Path $RepoRoot 'vendor\cef\Release'
+        $cefResourcesDir = Join-Path $RepoRoot 'vendor\cef\Resources'
+        if (Test-Path $cefReleaseDir) {
+            Write-Host "Copying CEF Release binaries into bin\..."
+            Copy-Item -Path (Join-Path $cefReleaseDir '*.dll') -Destination $binDir -Force -ErrorAction SilentlyContinue
+            Copy-Item -Path (Join-Path $cefReleaseDir '*.bin') -Destination $binDir -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $cefResourcesDir) {
+            Write-Host "Copying CEF Resources into bin\ and bin\cef\..."
+            $icudtl = Join-Path $cefResourcesDir 'icudtl.dat'
+            if (Test-Path $icudtl) { Copy-Item -Path $icudtl -Destination $binDir -Force }
+            Copy-Item -Path (Join-Path $cefResourcesDir '*.pak') -Destination $cefDir -Force -ErrorAction SilentlyContinue
+            $enUsPak = Join-Path $cefResourcesDir 'locales\en-US.pak'
+            if (Test-Path $enUsPak) { Copy-Item -Path $enUsPak -Destination $cefDir -Force }
+        }
+
+        # 3. Copy matching VS 2022 VC143 CRT DLLs into bin\
+        $vcRedistGlob = 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT'
+        $vcRedistDir = Get-ChildItem -Path $vcRedistGlob -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($vcRedistDir) {
+            Write-Host "Copying matching VS 2022 CRT DLLs into bin\..."
+            Copy-Item -Path (Join-Path $vcRedistDir.FullName '*.dll') -Destination $binDir -Force
+        }
+
+        # 4. Copy UI archives if built
+        $uiZip = Join-Path $RepoRoot 'ext\ui-build\data.zip'
+        $uiBigZip = Join-Path $RepoRoot 'ext\ui-build\data_big.zip'
+        if (Test-Path $uiZip) { Copy-Item -Path $uiZip -Destination (Join-Path $citizenDir 'ui.zip') -Force }
+        if (Test-Path $uiBigZip) { Copy-Item -Path $uiBigZip -Destination (Join-Path $citizenDir 'ui-big.zip') -Force }
+
+        # 5. Write citizen/version.txt & citizen/release.txt (required by legitimacy VersioningStub.cpp)
+        $buildNum = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '1' }
+        [System.IO.File]::WriteAllText((Join-Path $citizenDir 'version.txt'), "$buildNum`n", [System.Text.Encoding]::ASCII)
+        [System.IO.File]::WriteAllText((Join-Path $citizenDir 'release.txt'), "$Version`n", [System.Text.Encoding]::ASCII)
+
+        # Clean up .gitignore files copied from data/
+        Get-ChildItem -Path $StageDir -Filter '.gitignore' -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Force
+
+        # 6. Harden components.json (strip proprietary adhesive & Release asi-five/scripthookv; register sticky & dfive:guard)
+        $clientComponentsDest = Join-Path $StageDir 'components.json'
         if (Test-Path $clientComponentsDest) {
             $components = @((Get-Content -Path $clientComponentsDest -Raw | ConvertFrom-Json))
-            # Always strip proprietary adhesive in open-source build
             $blockedComponents = @('adhesive')
 
             if (-not $AllowAsiPlugins) {
