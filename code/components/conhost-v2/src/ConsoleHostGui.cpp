@@ -30,6 +30,15 @@
 
 #include <boost/circular_buffer.hpp>
 #include <concurrent_queue.h>
+#include <algorithm>
+
+#if !defined(IS_FXSERVER) && __has_include(<CrossBuildRuntime.h>)
+#include <CrossBuildRuntime.h>
+#define DFIVE_HAS_XBR 1
+#endif
+
+extern bool g_consoleFlag;
+void DrawDevGuiMenus();
 
 bool IsNonProduction();
 
@@ -218,11 +227,28 @@ struct FiveMConsoleBase
 
 		if (strlen(key.c_str()) > 0 && strlen(item.c_str()) > 0)
 		{
-			const auto hue = static_cast<int>(HashRageString(key) % 360);
-			auto color = HSLToRGB(HSL{ hue, 0.8f, 0.4f });
-			color.alpha = alpha * 255.0f;
+			ImU32 badgeBgCol = 0;
+			ImVec4 badgeTextCol = ImVec4(0.92f, 0.94f, 0.97f, alpha);
 
-			std::string refStr;
+			if (Stricmp(key.c_str(), "client") == 0 || Stristr(key.c_str(), "citizen") || Stristr(key.c_str(), "dfive"))
+			{
+				// Soft teal badge for CLIENT / core channels
+				badgeBgCol = IM_COL32(20, 88, 86, static_cast<int>(alpha * 190.0f));
+				badgeTextCol = ImVec4(0.37f, 0.92f, 0.83f, alpha);
+			}
+			else if (Stricmp(key.c_str(), "cmd") == 0)
+			{
+				// Warm gold/orange badge for cmd channel
+				badgeBgCol = IM_COL32(115, 62, 16, static_cast<int>(alpha * 200.0f));
+				badgeTextCol = ImVec4(1.00f, 0.702f, 0.278f, alpha); // #FFB347
+			}
+			else
+			{
+				const auto hue = static_cast<int>(HashRageString(key) % 360);
+				auto color = HSLToRGB(HSL{ hue, 0.55f, 0.26f });
+				color.alpha = static_cast<uint8_t>(alpha * 205.0f);
+				badgeBgCol = color.AsARGB();
+			}
 
 			if (fullBg)
 			{
@@ -234,32 +260,45 @@ struct FiveMConsoleBase
 			auto dl = ImGui::GetCurrentContext()->CurrentWindow->DrawList;
 			auto startPos = ImGui::GetCursorScreenPos();
 
-			ImVec2 itemSize(0.0, 0.0);
+			ImVec2 itemSize(0.0f, 0.0f);
 
 			if (fullBg)
 			{
 				itemSize = ImGui::CalcTextSize(item.c_str());
 				itemSize.x += 8.0f;
-
-				color.alpha *= 0.8f;
 			}
 
-			dl->AddRectFilled(ImVec2(startPos.x, startPos.y + 1.0f), ImVec2(startPos.x + textSize.x + itemSize.x + 8.0f, startPos.y + textSize.y - 1.0f), color.AsARGB(), fullBg ? 10.0f : 6.0f);
+			dl->AddRectFilled(
+				ImVec2(startPos.x, startPos.y + 1.0f),
+				ImVec2(startPos.x + textSize.x + itemSize.x + 8.0f, startPos.y + textSize.y - 1.0f),
+				badgeBgCol,
+				fullBg ? 8.0f : 4.0f
+			);
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
 
-			//ImGui::PushStyleColor(ImGuiCol_Text, col);
+			ImGui::PushStyleColor(ImGuiCol_Text, badgeTextCol);
 			ImGui::TextUnformatted(key.c_str());
-			//ImGui::PopStyleColor();
+			ImGui::PopStyleColor();
 
 			ImGui::SameLine(textSize.x + 16.0f);
 		}
 
-		ImVec4 col = ImVec4(1.0f, 1.0f, 1.0f, alpha);
+		// Default off-white #E5E7EB
+		ImVec4 col = ImVec4(0.898f, 0.906f, 0.922f, alpha);
 
-		if (strstr(item.c_str(), "[error]"))
-			col = ImColor(1.0f, 0.4f, 0.4f, alpha);
-		else if (strncmp(item.c_str(), "# ", 2) == 0)
-			col = ImColor(1.0f, 0.78f, 0.58f, alpha);
+		if (Stristr(item.c_str(), "[error]") || Stristr(item.c_str(), "error:") || Stristr(item.c_str(), "failed"))
+		{
+			col = ImVec4(0.973f, 0.443f, 0.443f, alpha); // Coral red #F87171
+		}
+		else if (strstr(item.c_str(), "http://") || strstr(item.c_str(), "https://"))
+		{
+			col = ImVec4(0.220f, 0.741f, 0.973f, alpha); // Sky cyan #38BDF8
+		}
+		else if (strncmp(item.c_str(), "# ", 2) == 0 || strncmp(item.c_str(), "> ", 2) == 0)
+		{
+			col = ImVec4(1.000f, 0.702f, 0.278f, alpha); // Warm gold #FFB347
+		}
+
 		ImGui::PushStyleColor(ImGuiCol_Text, col);
 		ImGui::TextUnformatted(item.c_str());
 		ImGui::PopStyleColor();
@@ -407,42 +446,66 @@ struct CfxBigConsole : FiveMConsoleBase
 		return true;
 	}
 
+	virtual bool IsFloatingDFiveConsole() const
+	{
+#ifndef IS_FXSERVER
+		return true;
+#else
+		return false;
+#endif
+	}
+
 	virtual bool StartWindow(const char* title, bool* p_open)
 	{
 		ImVec2 viewportPos = ImGui::GetMainViewport()->Pos;
-		ImVec2 viewportSize = ImGui::GetMainViewport()->Size;
-		float windowPosY = viewportPos.y + g_menuHeight;
-		ImGui::SetNextWindowPos(ImVec2(viewportPos.x, windowPosY));
+		ImVec2 displaySize = ImGui::GetIO().DisplaySize;
 
 #ifndef IS_FXSERVER
-		const float forcedWidth = viewportSize.x;
-		const float initialHeight = ImGui::GetFrameHeightWithSpacing() * 12.0f;
-		ImVec2 initialSize(forcedWidth, initialHeight);
-		ImVec2 minSize(forcedWidth, initialHeight * 0.5f);
-		ImVec2 maxSize(forcedWidth, viewportSize.y - g_menuHeight);
-		ImGui::SetNextWindowSize(initialSize, ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(minSize, maxSize);
+		const float defaultWidth = std::clamp(displaySize.x * 0.42f, 520.0f, 780.0f);
+		const float maxSafeHeight = std::max(320.0f, displaySize.y - 190.0f);
+		const float defaultHeight = std::clamp(displaySize.y * 0.64f, 320.0f, maxSafeHeight);
+
+		ImGui::SetNextWindowPos(ImVec2(viewportPos.x + 24.0f, viewportPos.y + 110.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSize(ImVec2(defaultWidth, defaultHeight), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(
+			ImVec2(440.0f, 260.0f),
+			ImVec2(std::max(540.0f, displaySize.x - 32.0f), std::max(340.0f, displaySize.y - 32.0f))
+		);
+
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+
+		constexpr ImGuiWindowFlags flags =
+			ImGuiWindowFlags_NoBringToFrontOnFocus |
+			ImGuiWindowFlags_NoTitleBar |
+			ImGuiWindowFlags_NoScrollbar |
+			ImGuiWindowFlags_NoScrollWithMouse;
+
+		return ImGui::Begin(title, nullptr, flags);
 #else
-		ImVec2 fullSize(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y - g_menuHeight);
+		float windowPosY = viewportPos.y + g_menuHeight;
+		ImGui::SetNextWindowPos(ImVec2(viewportPos.x, windowPosY));
+		ImVec2 fullSize(displaySize.x, displaySize.y - g_menuHeight);
 		ImGui::SetNextWindowSize(fullSize, ImGuiCond_Always);
-#endif
 
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4.0f, 3.0f });
 
-		constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
-#ifdef IS_FXSERVER
-		| ImGuiWindowFlags_NoResize;
-#endif
-		;
+		constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize;
 
 		return ImGui::Begin(title, nullptr, flags);
+#endif
 	}
 
 	virtual void EndWindow()
 	{
 		ImGui::End();
+#ifndef IS_FXSERVER
+		ImGui::PopStyleVar(3);
+#else
 		ImGui::PopStyleVar(2);
+#endif
 	}
 
 	void Draw(const char* title, bool* p_open) override
@@ -458,11 +521,107 @@ struct CfxBigConsole : FiveMConsoleBase
 			return;
 		}
 
+		const bool floatingDFive = IsFloatingDFiveConsole();
+
+		if (floatingDFive)
+		{
+			// Top 2px glowing orange accent line along top edge of floating window
+			ImDrawList* dl = ImGui::GetWindowDrawList();
+			ImVec2 wPos = ImGui::GetWindowPos();
+			ImVec2 wSize = ImGui::GetWindowSize();
+			dl->AddRectFilled(
+				ImVec2(wPos.x + 10.0f, wPos.y),
+				ImVec2(wPos.x + wSize.x - 10.0f, wPos.y + 2.0f),
+				IM_COL32(255, 122, 0, 192),
+				1.0f
+			);
+
+			// Custom Header Bar: >_ DFIVE CONSOLE [b3095] ... [green dot] [x]
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.000f, 0.549f, 0.102f, 1.0f)); // #FF8C1A
+			ImGui::TextUnformatted(">_");
+			ImGui::PopStyleColor();
+
+			ImGui::SameLine(0.0f, 8.0f);
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.973f, 0.980f, 0.988f, 1.0f));
+			ImGui::TextUnformatted("DFIVE CONSOLE");
+			ImGui::PopStyleColor();
+
+#if defined(DFIVE_HAS_XBR)
+			static std::string buildBadge = fmt::sprintf("b%d", xbr::GetRequestedGameBuild());
+#else
+			static std::string buildBadge = "DFive";
+#endif
+			ImGui::SameLine(0.0f, 10.0f);
+			{
+				ImVec2 badgePos = ImGui::GetCursorScreenPos();
+				ImVec2 badgeTxtSize = ImGui::CalcTextSize(buildBadge.c_str());
+				dl->AddRectFilled(
+					ImVec2(badgePos.x - 5.0f, badgePos.y - 1.0f),
+					ImVec2(badgePos.x + badgeTxtSize.x + 5.0f, badgePos.y + badgeTxtSize.y + 1.0f),
+					IM_COL32(255, 122, 0, 34),
+					5.0f
+				);
+				dl->AddRect(
+					ImVec2(badgePos.x - 5.0f, badgePos.y - 1.0f),
+					ImVec2(badgePos.x + badgeTxtSize.x + 5.0f, badgePos.y + badgeTxtSize.y + 1.0f),
+					IM_COL32(255, 140, 26, 95),
+					5.0f
+				);
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.000f, 0.702f, 0.278f, 0.95f));
+				ImGui::TextUnformatted(buildBadge.c_str());
+				ImGui::PopStyleColor();
+			}
+
+			// Right side: green status dot + compact close 'x' button
+			const float closeBtnWidth = 24.0f;
+			const float rightStartX = ImGui::GetWindowContentRegionMax().x - closeBtnWidth - 18.0f;
+			ImGui::SameLine(rightStartX);
+			{
+				ImVec2 dotPos = ImGui::GetCursorScreenPos();
+				float cy = dotPos.y + ImGui::GetTextLineHeight() * 0.5f;
+				dl->AddCircleFilled(ImVec2(dotPos.x + 4.0f, cy), 4.0f, IM_COL32(34, 197, 94, 240));
+				ImGui::Dummy(ImVec2(12.0f, ImGui::GetTextLineHeight()));
+			}
+			ImGui::SameLine(0.0f, 6.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.06f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.937f, 0.267f, 0.267f, 0.45f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.937f, 0.267f, 0.267f, 0.70f));
+			if (ImGui::Button("\xC3\x97##DFiveCloseConsole", ImVec2(closeBtnWidth, 0.0f)))
+			{
+				g_consoleFlag = false;
+			}
+			ImGui::PopStyleColor(3);
+			ImGui::PopStyleVar();
+
+			ImGui::Spacing();
+			ImGui::Separator();
+
+			// Embedded Menu Bar (Overlays, Launch, Quit, Tools, Game) right below header
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 4.0f));
+			if (ImGui::BeginChild("##DFiveMenuBar", ImVec2(0.0f, ImGui::GetFrameHeight() + 4.0f), false, ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+			{
+				if (ImGui::BeginMenuBar())
+				{
+					DrawDevGuiMenus();
+					ImGui::EndMenuBar();
+				}
+			}
+			ImGui::EndChild();
+			ImGui::PopStyleVar(2);
+			ImGui::Separator();
+		}
+
 		std::unique_lock lock(ItemsMutex);
 
-		ImGui::BeginChild("ScrollingRegion", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - 8.0f), false);
+		const float bottomReserve = floatingDFive
+			? (ImGui::GetFrameHeightWithSpacing() * 2.0f + 16.0f)
+			: (ImGui::GetFrameHeightWithSpacing() + 8.0f);
 
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 1)); // Tighten spacing
+		ImGui::BeginChild("ScrollingRegion", ImVec2(0, -bottomReserve), false);
+
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 2));
 		// Check if filter has changed
 		std::string currentFilter(FilterBuf);
 		bool filterChanged = (currentFilter != previousFilter);
@@ -526,16 +685,96 @@ struct CfxBigConsole : FiveMConsoleBase
 		ImGui::EndChild();
 		ImGui::Separator();
 
-		if (ImGui::BeginTable("InputTable", 2, ImGuiTableFlags_SizingStretchProp))
+		if (floatingDFive)
 		{
-			// Set up columns: first column stretches, second column has fixed width
+			// Row 1: Full-width command input with orange '>' prompt & orange focus border
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.000f, 0.549f, 0.102f, 1.0f)); // #FF8C1A
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted(">");
+			ImGui::PopStyleColor();
+			ImGui::SameLine(0.0f, 8.0f);
+
+			static bool inputFocusedLastFrame = false;
+			ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.024f, 0.031f, 0.051f, 0.95f));
+			ImGui::PushStyleColor(ImGuiCol_Border, inputFocusedLastFrame
+				? ImVec4(1.000f, 0.478f, 0.000f, 0.95f)  // #FF7A00 when focused
+				: ImVec4(1.000f, 1.000f, 1.000f, 0.14f));
+			ImGui::PushItemWidth(-FLT_MIN);
+			if (ImGui::InputTextWithHint("##_Input", "Nh\xE1\xBA\xADp l\xE1\xBB\x87nh...", InputBuf, _countof(InputBuf),
+				ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory, &TextEditCallbackStub, (void*)this))
+			{
+				char* input_end = InputBuf + strlen(InputBuf);
+				while (input_end > InputBuf && input_end[-1] == ' ')
+				{
+					input_end--;
+				}
+				*input_end = 0;
+				if (InputBuf[0])
+				{
+					ExecCommand(InputBuf);
+				}
+				strcpy(InputBuf, "");
+			}
+			inputFocusedLastFrame = ImGui::IsItemActive();
+			ImGui::PopItemWidth();
+			ImGui::PopStyleColor(2);
+
+			if (ImGui::IsWindowAppearing() || !ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) ||
+				(ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0)) ||
+				ImGui::IsKeyPressed(ImGuiKey_Tab))
+			{
+				ImGui::SetKeyboardFocusHere(-1);
+			}
+
+			// Row 2 (Compact Footer): Left = Loc log..., Right = Auto scroll + Open log
+			if (ImGui::BeginTable("DFiveFooterTable", 2, ImGuiTableFlags_SizingStretchProp))
+			{
+				ImGui::TableSetupColumn("FilterCol", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("CtrlCol", ImGuiTableColumnFlags_WidthFixed);
+				ImGui::TableNextRow();
+
+				ImGui::TableNextColumn();
+				ImGui::PushItemWidth(-8.0f);
+				ImGui::InputTextWithHint("##LogFilter", "L\xE1\xBB\x8Dc log...", FilterBuf, sizeof(FilterBuf));
+				ImGui::PopItemWidth();
+
+				ImGui::TableNextColumn();
+				bool preAutoScrollValue = AutoScrollEnabled;
+				ImGui::Checkbox("Auto scroll", &AutoScrollEnabled);
+				if (preAutoScrollValue != AutoScrollEnabled)
+				{
+#ifndef IS_FXSERVER
+					SetAutoScroll(AutoScrollEnabled);
+#else
+					if (AutoScrollEnabled)
+					{
+						ScrollToBottom = true;
+					}
+#endif
+				}
+
+#ifndef IS_FXSERVER
+				ImGui::SameLine(0.0f, 10.0f);
+				ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 0.22f));
+				if (ImGui::Button("Open log"))
+				{
+					OpenLogFile();
+				}
+				ImGui::PopStyleColor();
+
+				ImGui::CaptureKeyboardFromApp(true);
+#endif
+				ImGui::EndTable();
+			}
+		}
+		else if (ImGui::BeginTable("InputTable", 2, ImGuiTableFlags_SizingStretchProp))
+		{
 			ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed);
 
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 
-			// Input field in the first column
 			ImGui::PushItemWidth(-FLT_MIN);
 			if (ImGui::InputText("##_Input", InputBuf, _countof(InputBuf),
 				ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory, &TextEditCallbackStub, (void*)this))
@@ -569,7 +808,6 @@ struct CfxBigConsole : FiveMConsoleBase
 
 			bool preAutoScrollValue = AutoScrollEnabled;
 
-			// Controls in the second column
 			ImGui::SameLine();
 			ImGui::Checkbox("Auto scroll", &AutoScrollEnabled);
 
@@ -580,7 +818,6 @@ struct CfxBigConsole : FiveMConsoleBase
 #else
 				if (AutoScrollEnabled)
 				{
-					// Force scroll to bottom on enabling autoscroll
 					ScrollToBottom = true;
 				}
 #endif
@@ -609,7 +846,6 @@ struct CfxBigConsole : FiveMConsoleBase
 
 		EndWindow();
 	}
-
 	void ExecCommand(const char* command_line)
 	{
 		AddLog("", "> %s\n", command_line);
@@ -830,6 +1066,11 @@ struct CfxBigConsole : FiveMConsoleBase
 // WinConsole is a midway point between minicon and the f8 console
 struct CfxWinConsole : CfxBigConsole
 {
+	bool IsFloatingDFiveConsole() const override
+	{
+		return false;
+	}
+
 	virtual bool PreStartWindow() override
 	{
 		return true;

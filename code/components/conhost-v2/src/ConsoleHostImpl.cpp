@@ -54,23 +54,71 @@ static void BuildFont(float scale);
 static ImGuiStyle InitStyle()
 {
 	ImGuiStyle style;
+	ImGui::StyleColorsDark(&style);
 
-	ImColor hiliteBlue = ImColor(81, 179, 236);
-	ImColor hiliteBlueTransparent = ImColor(81, 179, 236, 180);
-	ImColor backgroundBlue = ImColor(22, 24, 28, 200);
-	ImColor semiTransparentBg = ImColor(50, 50, 50, 0.6 * 255);
-	ImColor semiTransparentBgHover = ImColor(80, 80, 80, 0.6 * 255);
+	const ImVec4 obsidianBg        = ImVec4(0.039f, 0.047f, 0.071f, 0.93f);
+	const ImVec4 deepInputBg       = ImVec4(0.024f, 0.031f, 0.051f, 0.95f);
+	const ImVec4 popupBg           = ImVec4(0.055f, 0.067f, 0.102f, 0.96f);
+	const ImVec4 orangePrimary     = ImVec4(1.000f, 0.478f, 0.000f, 1.00f); // #FF7A00
+	const ImVec4 orangeBright      = ImVec4(1.000f, 0.549f, 0.102f, 1.00f); // #FF8C1A
+	const ImVec4 orangeHover       = ImVec4(1.000f, 0.478f, 0.000f, 0.22f);
+	const ImVec4 orangeActive      = ImVec4(1.000f, 0.478f, 0.000f, 0.38f);
+	const ImVec4 orangeBorder      = ImVec4(1.000f, 0.478f, 0.000f, 0.30f);
 
-	style.Colors[ImGuiCol_WindowBg] = backgroundBlue;
-	style.Colors[ImGuiCol_TitleBg] = hiliteBlue;
-	style.Colors[ImGuiCol_TitleBgActive] = hiliteBlue;
-	style.Colors[ImGuiCol_TitleBgCollapsed] = hiliteBlue;
-	style.Colors[ImGuiCol_Border] = hiliteBlue;
-	style.Colors[ImGuiCol_FrameBg] = semiTransparentBg;
-	style.Colors[ImGuiCol_FrameBgHovered] = semiTransparentBgHover;
-	style.Colors[ImGuiCol_TextSelectedBg] = hiliteBlueTransparent;
+	style.WindowRounding           = 12.0f;
+	style.WindowBorderSize         = 1.0f;
+	style.WindowPadding            = ImVec2(14.0f, 10.0f);
+	style.ChildRounding            = 6.0f;
+	style.FrameRounding            = 6.0f;
+	style.FrameBorderSize          = 1.0f;
+	style.FramePadding             = ImVec2(8.0f, 5.0f);
+	style.PopupRounding            = 6.0f;
+	style.PopupBorderSize          = 1.0f;
+	style.ScrollbarSize            = 8.0f;
+	style.ScrollbarRounding        = 6.0f;
+	style.GrabRounding             = 6.0f;
+	style.TabRounding              = 6.0f;
+	style.ItemSpacing              = ImVec2(8.0f, 6.0f);
 
-	style.Colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0);
+	style.Colors[ImGuiCol_Text]                  = ImVec4(0.898f, 0.906f, 0.922f, 1.00f); // #E5E7EB
+	style.Colors[ImGuiCol_TextDisabled]          = ImVec4(0.580f, 0.639f, 0.722f, 0.80f);
+	style.Colors[ImGuiCol_WindowBg]              = obsidianBg;
+	style.Colors[ImGuiCol_ChildBg]               = ImVec4(0.039f, 0.047f, 0.071f, 0.00f);
+	style.Colors[ImGuiCol_PopupBg]               = popupBg;
+	style.Colors[ImGuiCol_Border]                = orangeBorder;
+	style.Colors[ImGuiCol_BorderShadow]          = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	style.Colors[ImGuiCol_FrameBg]               = deepInputBg;
+	style.Colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.067f, 0.086f, 0.133f, 0.96f);
+	style.Colors[ImGuiCol_FrameBgActive]         = ImVec4(0.090f, 0.071f, 0.055f, 0.98f);
+	style.Colors[ImGuiCol_TitleBg]               = ImVec4(0.055f, 0.067f, 0.102f, 0.95f);
+	style.Colors[ImGuiCol_TitleBgActive]         = ImVec4(0.075f, 0.082f, 0.118f, 0.98f);
+	style.Colors[ImGuiCol_TitleBgCollapsed]      = ImVec4(0.045f, 0.055f, 0.085f, 0.90f);
+	style.Colors[ImGuiCol_MenuBarBg]             = ImVec4(0.055f, 0.067f, 0.102f, 0.72f);
+	style.Colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.020f, 0.025f, 0.040f, 0.35f);
+	style.Colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.550f, 0.600f, 0.680f, 0.38f);
+	style.Colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(1.000f, 0.549f, 0.102f, 0.68f);
+	style.Colors[ImGuiCol_ScrollbarGrabActive]   = orangePrimary;
+	style.Colors[ImGuiCol_CheckMark]             = orangeBright;
+	style.Colors[ImGuiCol_SliderGrab]            = orangeBright;
+	style.Colors[ImGuiCol_SliderGrabActive]      = orangePrimary;
+	style.Colors[ImGuiCol_Button]                = ImVec4(1.000f, 1.000f, 1.000f, 0.07f);
+	style.Colors[ImGuiCol_ButtonHovered]         = ImVec4(1.000f, 0.478f, 0.000f, 0.28f);
+	style.Colors[ImGuiCol_ButtonActive]          = ImVec4(1.000f, 0.478f, 0.000f, 0.46f);
+	style.Colors[ImGuiCol_Header]                = ImVec4(1.000f, 0.478f, 0.000f, 0.15f);
+	style.Colors[ImGuiCol_HeaderHovered]         = orangeHover;
+	style.Colors[ImGuiCol_HeaderActive]          = orangeActive;
+	style.Colors[ImGuiCol_Separator]             = ImVec4(1.000f, 1.000f, 1.000f, 0.10f);
+	style.Colors[ImGuiCol_SeparatorHovered]      = ImVec4(1.000f, 0.549f, 0.102f, 0.55f);
+	style.Colors[ImGuiCol_SeparatorActive]       = orangePrimary;
+	style.Colors[ImGuiCol_ResizeGrip]            = ImVec4(1.000f, 0.549f, 0.102f, 0.25f);
+	style.Colors[ImGuiCol_ResizeGripHovered]     = ImVec4(1.000f, 0.549f, 0.102f, 0.70f);
+	style.Colors[ImGuiCol_ResizeGripActive]      = orangePrimary;
+	style.Colors[ImGuiCol_Tab]                   = ImVec4(0.067f, 0.082f, 0.125f, 0.85f);
+	style.Colors[ImGuiCol_TabHovered]            = orangeHover;
+	style.Colors[ImGuiCol_TabActive]             = orangeActive;
+	style.Colors[ImGuiCol_TextSelectedBg]        = ImVec4(1.000f, 0.478f, 0.000f, 0.34f);
+	style.Colors[ImGuiCol_NavHighlight]          = orangeBright;
+	style.Colors[ImGuiCol_ModalWindowDimBg]      = ImVec4(0, 0, 0, 0);
 
 	return style;
 }
@@ -522,7 +570,9 @@ void OnConsoleFrameDraw(int width, int height, bool usedSharedD3D11)
 
 	if (g_consoleFlag)
 	{
+#ifdef IS_FXSERVER
 		DrawDevGui();
+#endif
 		DrawConsole();
 	}
 

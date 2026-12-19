@@ -214,6 +214,11 @@ static void DevGui_Draw(const DevGuiNode* node)
 
 float g_menuHeight;
 
+void DrawDevGuiMenus()
+{
+	DevGui_Draw(&devGuiRoot);
+}
+
 void DrawDevGui()
 {
 	if (ImGui::BeginMainMenuBar())
