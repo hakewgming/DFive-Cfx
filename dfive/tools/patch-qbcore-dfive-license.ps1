@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     1-click VPS patcher for DFive + QBCore:
     1) Installs/updates resources\[dfive]\dfive_bridge (v1.1.0 with GetPlayerLicense export).
@@ -495,7 +495,7 @@ if (Test-Path -LiteralPath $serverCfg) {
         [System.IO.File]::WriteAllLines($serverCfg, $newLines, [System.Text.UTF8Encoding]::new($false))
         Write-Host "  [OK] Da chen 'ensure dfive_bridge' ngay truoc 'ensure qb-core' trong server.cfg (backup: .bak)." -ForegroundColor Green
     } else {
-        Write-Warning "Khong thay dong 'ensure qb-core' trong $serverCfg — hay tu dam bao 'ensure dfive_bridge' nam truoc 'ensure qb-core'."
+        Write-Warning "Khong thay dong 'ensure qb-core' trong $serverCfg - hay tu dam bao 'ensure dfive_bridge' nam truoc 'ensure qb-core'."
     }
 } else {
     Write-Warning "Khong tim thay $serverCfg"
