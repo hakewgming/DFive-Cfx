@@ -362,13 +362,13 @@
     </header>
 
     <section class="center">
-      <!-- 1. Minimalist Title / Disconnected Panel (HoYoPlay/Valorant style — NO public FiveM browser) -->
-      <div class="panel active" id="panelIdle">
-        <div class="eyebrow">DFIVE ECOSYSTEM • DIRECT CONNECT</div>
+      <!-- 1. Disconnected / Idle Panel (ONLY shown after disconnect or cancel) -->
+      <div class="panel" id="panelIdle">
+        <div class="eyebrow">ĐÃ NGẮT KẾT NỐI</div>
         <h2 class="title">Dual Fate Roleplay</h2>
         <p class="subtitle">
-          DFive Client kết nối trực tiếp vào máy chủ chính của Dual Fate Roleplay.
-          Quản lý tài khoản, cập nhật và cài đặt được đồng bộ tại <strong>DFive Launcher</strong>.
+          Bạn đã rời khỏi thành phố hoặc kết nối đã tạm dừng.
+          Chọn <strong>Vào lại thành phố</strong> để tiếp tục hoặc thoát về <strong>DFive Launcher</strong>.
         </p>
         <div class="actions">
           <button class="btn btn-primary" id="btnReconnect">VÀO LẠI THÀNH PHỐ</button>
@@ -376,8 +376,8 @@
         </div>
       </div>
 
-      <!-- 2. Connecting / Downloading Progress Panel -->
-      <div class="panel" id="panelConnecting">
+      <!-- 2. Connecting / Downloading Progress Panel (Default active on boot) -->
+      <div class="panel active" id="panelConnecting">
         <div class="eyebrow">ĐANG KẾT NỐI MÁY CHỦ</div>
         <h2 class="title">Đang vào Los Santos...</h2>
         <p class="subtitle" id="connectSub">
@@ -385,7 +385,7 @@
         </p>
         <div class="progress-wrap">
           <div class="progress-meta">
-            <span class="progress-msg" id="progressMsg">Đang khởi tạo kết nối...</span>
+            <span class="progress-msg" id="progressMsg">Đang khởi tạo kết nối tới Dual Fate Roleplay...</span>
             <span class="progress-pct" id="progressPct">...</span>
           </div>
           <div class="progress-track">
@@ -713,6 +713,17 @@
         completeNuiHandshake();
         setTimeout(completeNuiHandshake, 150);
       });
+
+      // Fallback auto-connect if DFive Client was launched directly without CLI +connect
+      let hasUserCancelled = false;
+      document.getElementById('btnCancelConnect').addEventListener('click', () => {
+        hasUserCancelled = true;
+      });
+      setTimeout(() => {
+        if (!isConnecting && !hasUserCancelled && panels.connecting.classList.contains('active')) {
+          connectMainServer();
+        }
+      }, 2500);
     })();
   </script>
 </body>
