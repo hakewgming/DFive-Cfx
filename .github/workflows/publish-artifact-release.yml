@@ -1,0 +1,49 @@
+name: Publish Existing Build Artifact to GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Workflow Run ID containing DFiveClient-Release artifact'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag (e.g. v2026.12.19-1462ddb5f)'
+        required: true
+        type: string
+      target_sha:
+        description: 'Target commit SHA'
+        required: false
+        default: 'dfive-custom'
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish Artifact to GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download DFiveClient-Release artifact from run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh run download "${{ inputs.run_id }}" \
+            --repo "${{ github.repository }}" \
+            -n "DFiveClient-Release" \
+            -D release-assets
+          ls -lh release-assets
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ inputs.tag }}" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ inputs.target_sha }}" \
+            --title "DFive-Cfx ${{ inputs.tag }}" \
+            --notes "Bản Release DFive Client từ build run #${{ inputs.run_id }} (commit \`${{ inputs.target_sha }}\`): fix hiện cửa sổ GTA V (\`getMinModeInfo\` + \`nuiInternalCallMessages\`), thay toàn bộ logo chữ A FiveM bằng logo DFive, và thiết kế lại màn hình loading 640x340 Obsidian-Amber." \
+            --latest
