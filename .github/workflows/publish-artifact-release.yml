@@ -60,7 +60,7 @@ jobs:
               src = os.path.join("ext/ui-build/data", name)
               if os.path.exists(src):
                   shutil.copy2(src, os.path.join(stage, name))
-          shutil.copy2("dfive/client-ui/app/index.html", os.path.join(stage, "app/index.html"))
+          shutil.copytree("dfive/client-ui/app", os.path.join(stage, "app"), dirs_exist_ok=True)
 
           new_ui_zip = "/tmp/citizen_ui_clean.zip"
           with zipfile.ZipFile(new_ui_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:

@@ -6,21 +6,22 @@
   <title>DFive Client — Dual Fate Roleplay</title>
   <style>
     :root {
-      --bg-obsidian: #080a0f;
-      --bg-deep: #0c1019;
-      --glass-bg: rgba(11, 14, 22, 0.64);
-      --glass-bg-strong: rgba(10, 13, 21, 0.84);
-      --glass-border: rgba(255, 255, 255, 0.12);
-      --glass-border-strong: rgba(255, 255, 255, 0.22);
       --accent-primary: #ff7a18;
       --accent-secondary: #ffb347;
-      --accent-glow: rgba(255, 122, 24, 0.42);
+      --accent-glow: rgba(255, 122, 24, 0.52);
+      --accent-glow-soft: rgba(255, 122, 24, 0.28);
+      --glass-bg: rgba(9, 12, 20, 0.56);
+      --glass-bg-hover: rgba(15, 20, 34, 0.78);
+      --glass-border: rgba(255, 255, 255, 0.14);
+      --glass-border-strong: rgba(255, 255, 255, 0.30);
       --status-online: #22c55e;
       --status-warn: #f59e0b;
       --status-offline: #ef4444;
       --text-primary: #f8fafc;
-      --text-secondary: rgba(226, 232, 240, 0.78);
+      --text-secondary: rgba(226, 232, 240, 0.84);
       --text-muted: rgba(148, 163, 184, 0.78);
+      --ease-aaa: cubic-bezier(0.22, 1, 0.36, 1);
+      --cut-sm: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
     }
 
     * {
@@ -35,100 +36,158 @@
       width: 100vw;
       height: 100vh;
       overflow: hidden;
-      background: var(--bg-obsidian);
+      background: #06080e;
       color: var(--text-primary);
       font-family: "Be Vietnam Pro", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Cinematic HoYoPlay / Riot-style ambient canvas */
-    .backdrop {
+    /* ============================================================
+       1. FULL-BLEED CANVAS BACKGROUND + KEN BURNS + STATE BLUR
+       ============================================================ */
+    .bg-stage {
       position: fixed;
       inset: 0;
-      background:
-        radial-gradient(ellipse 80% 60% at 75% 20%, rgba(255, 122, 24, 0.16), transparent 65%),
-        radial-gradient(ellipse 65% 55% at 15% 85%, rgba(56, 189, 248, 0.10), transparent 60%),
-        linear-gradient(135deg, #07090e 0%, #0d121f 48%, #090b12 100%);
       z-index: 0;
+      overflow: hidden;
+      background: #06080e;
     }
 
-    .grid-overlay {
-      position: fixed;
+    .bg-art {
+      position: absolute;
       inset: 0;
-      background-image:
-        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-      background-size: 64px 64px;
-      mask-image: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0.85), transparent 80%);
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 48%;
+      transform: scale(1);
+      filter: blur(0px) brightness(1);
+      transition: filter 0.42s var(--ease-aaa);
+      will-change: transform, filter;
+      animation: kenBurns 24s ease-in-out infinite alternate;
+    }
+
+    body.motion-reduced .bg-art {
+      animation: none;
+    }
+
+    /* State 1 (Connecting / Loading / Card): blur + dim background so white center key-art doesn't clash */
+    body.state-connecting .bg-art,
+    body.state-card .bg-art {
+      filter: blur(12px) brightness(0.55);
+    }
+
+    @keyframes kenBurns {
+      0% { transform: scale(1); }
+      100% { transform: scale(1.04); }
+    }
+
+    /* Subtle top & bottom atmospheric vignettes for crisp readability */
+    .bg-vignette-top {
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 22vh;
+      background: linear-gradient(to bottom, rgba(6, 8, 14, 0.62) 0%, transparent 100%);
+      pointer-events: none;
       z-index: 1;
     }
 
-    .shell {
+    .bg-vignette-bottom {
+      position: fixed;
+      inset: auto 0 0 0;
+      height: 46vh;
+      background: linear-gradient(to top, rgba(6, 8, 14, 0.88) 0%, rgba(6, 8, 14, 0.42) 55%, transparent 100%);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* ============================================================
+       2. 4-CORNER HUD + RIGHT VERTICAL UTILITY RAIL
+       ============================================================ */
+    .hud {
       position: relative;
       z-index: 2;
       width: 100%;
       height: 100%;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding: 36px 52px;
+      pointer-events: none;
     }
 
-    /* Top bar: minimal brand badge + server status pill */
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
+    .hud-interactive {
+      pointer-events: auto;
     }
 
-    .brand {
+    /* Top-left: Glowing DF Logo + DFIVE CLIENT / DUAL FATE ROLEPLAY */
+    .corner-tl {
+      position: fixed;
+      top: 28px;
+      left: 36px;
       display: flex;
       align-items: center;
       gap: 14px;
+      z-index: 10;
     }
 
-    .brand-mark {
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 900;
-      font-size: 18px;
-      letter-spacing: -0.04em;
-      color: #0b0e16;
-      box-shadow: 0 8px 24px var(--accent-glow);
+    .brand-logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      overflow: hidden;
+      background: #080a0f;
+      border: 1px solid rgba(255, 148, 56, 0.45);
+      box-shadow: 0 0 20px var(--accent-glow-soft), 0 6px 18px rgba(0, 0, 0, 0.55);
+      flex-shrink: 0;
     }
 
-    .brand-text h1 {
-      font-size: 18px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-
-    .brand-text span {
+    .brand-logo img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
       display: block;
-      font-size: 12px;
-      color: var(--text-muted);
-      letter-spacing: 0.08em;
-      margin-top: 2px;
     }
 
-    .status-pill {
+    .brand-copy h1 {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+    }
+
+    .brand-copy span {
+      display: block;
+      margin-top: 2px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(226, 232, 240, 0.66);
+    }
+
+    /* Top-right: Dark glassmorphism Server Status Pill */
+    .corner-tr {
+      position: fixed;
+      top: 30px;
+      right: 36px;
+      z-index: 10;
+    }
+
+    .status-badge {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
       padding: 8px 16px;
       border-radius: 9999px;
       background: var(--glass-bg);
       border: 1px solid var(--glass-border);
       backdrop-filter: blur(14px);
-      font-size: 12px;
-      font-weight: 600;
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
       color: var(--text-secondary);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      transition: border-color 0.3s var(--ease-aaa), color 0.3s var(--ease-aaa);
     }
 
     .status-dot {
@@ -137,330 +196,769 @@
       border-radius: 50%;
       background: var(--status-online);
       box-shadow: 0 0 10px var(--status-online);
+      transition: background 0.3s ease, box-shadow 0.3s ease;
     }
 
-    /* Center stage: dynamic state panels */
-    .center {
-      flex: 1;
+    .status-badge.offline {
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fecaca;
+    }
+
+    .status-badge.offline .status-dot {
+      background: var(--status-offline);
+      box-shadow: 0 0 10px var(--status-offline);
+    }
+
+    .status-badge.connecting .status-dot {
+      background: var(--status-warn);
+      box-shadow: 0 0 10px var(--status-warn);
+    }
+
+    /* Right-center vertical utility rail (3 glass icon buttons with hover tooltips) */
+    .utility-rail {
+      position: fixed;
+      right: 28px;
+      top: 50%;
+      transform: translateY(-50%);
       display: flex;
-      align-items: center;
-      justify-content: flex-start;
-      padding: 24px 0;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 12;
     }
 
-    .panel {
-      display: none;
-      width: 100%;
-      max-width: 560px;
-      background: var(--glass-bg-strong);
+    .rail-btn {
+      position: relative;
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: var(--glass-bg);
       border: 1px solid var(--glass-border);
-      border-radius: 22px;
-      padding: 34px 36px;
-      backdrop-filter: blur(22px);
-      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
-      animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .panel.active {
-      display: block;
-    }
-
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .eyebrow {
-      display: inline-flex;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 8px;
+      justify-content: center;
+      gap: 1px;
+      cursor: pointer;
+      transition: background 0.2s var(--ease-aaa), border-color 0.2s var(--ease-aaa), color 0.2s var(--ease-aaa), transform 0.18s var(--ease-aaa);
+    }
+
+    .rail-btn:hover {
+      background: var(--glass-bg-hover);
+      border-color: rgba(255, 148, 56, 0.55);
+      color: #ffffff;
+      transform: translateX(-2px);
+    }
+
+    .rail-btn:active {
+      transform: scale(0.95);
+    }
+
+    .rail-btn.muted {
+      color: rgba(148, 163, 184, 0.55);
+    }
+
+    .rail-btn svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .rail-tag {
+      font-size: 8.5px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      line-height: 1;
+      color: var(--accent-secondary);
+    }
+
+    .rail-btn::before {
+      content: attr(data-tooltip);
+      position: absolute;
+      right: calc(100% + 12px);
+      top: 50%;
+      transform: translateY(-50%) translateX(6px);
+      padding: 6px 11px;
+      border-radius: 7px;
+      background: rgba(8, 10, 17, 0.92);
+      border: 1px solid var(--glass-border);
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s var(--ease-aaa), transform 0.2s var(--ease-aaa);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .rail-btn:hover::before {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    /* Bottom-left: Subtle version watermark (separated from bottom-right) */
+    .corner-bl {
+      position: fixed;
+      bottom: 24px;
+      left: 36px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: #e2e8f0;
+      opacity: 0.55;
+      z-index: 10;
+    }
+
+    /* Lightweight Quick Settings Popover (anchored left of utility rail) */
+    .settings-popover {
+      position: fixed;
+      right: 84px;
+      top: 50%;
+      transform: translateY(-50%) translateX(10px);
+      width: 268px;
+      padding: 18px 20px;
+      border-radius: 14px;
+      background: rgba(8, 11, 19, 0.88);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s var(--ease-aaa), transform 0.25s var(--ease-aaa);
+      z-index: 20;
+    }
+
+    .settings-popover.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    .settings-title {
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 800;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: var(--accent-secondary);
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
 
-    .title {
-      font-size: 32px;
-      font-weight: 800;
-      line-height: 1.15;
-      letter-spacing: -0.02em;
-      margin-bottom: 10px;
-    }
-
-    .subtitle {
-      font-size: 14px;
-      line-height: 1.6;
-      color: var(--text-secondary);
-      margin-bottom: 26px;
-    }
-
-    /* Progress bar (HoYoPlay style) */
-    .progress-wrap {
-      margin-bottom: 22px;
-    }
-
-    .progress-meta {
+    .setting-row {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      font-size: 13px;
-      color: var(--text-secondary);
-      margin-bottom: 10px;
+      justify-content: space-between;
       gap: 12px;
+      padding: 9px 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 12.5px;
+      color: var(--text-secondary);
     }
 
-    .progress-msg {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .setting-row:first-of-type {
+      border-top: none;
+      padding-top: 2px;
     }
 
-    .progress-pct {
-      font-weight: 700;
-      color: var(--accent-secondary);
-      font-variant-numeric: tabular-nums;
+    .toggle-pill {
+      width: 38px;
+      height: 20px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      position: relative;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .toggle-pill::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.2s var(--ease-aaa);
+    }
+
+    .toggle-pill.on {
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      border-color: transparent;
+    }
+
+    .toggle-pill.on::after {
+      transform: translateX(18px);
+    }
+
+    /* ============================================================
+       3. STATE 1 — CENTER LOADING / CONNECTING CLUSTER (GENSHIN STYLE)
+       ============================================================ */
+    .stage-connecting {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 0 32px;
+      opacity: 0;
+      transform: translateY(12px);
+      pointer-events: none;
+      transition: opacity 0.4s var(--ease-aaa), transform 0.4s var(--ease-aaa);
+      z-index: 8;
+    }
+
+    body.state-connecting .stage-connecting {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .loading-cluster {
+      width: 100%;
+      max-width: 520px;
+      text-align: center;
+    }
+
+    .loading-heading {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.75);
+      margin-bottom: 18px;
     }
 
     .progress-track {
+      position: relative;
       width: 100%;
-      height: 8px;
+      height: 5px;
       border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.14);
       overflow: hidden;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
     }
 
     .progress-fill {
+      position: relative;
       height: 100%;
-      width: 18%;
+      width: 24%;
       border-radius: 9999px;
-      background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
-      box-shadow: 0 0 18px var(--accent-glow);
-      transition: width 0.25s ease;
+      background: linear-gradient(90deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+      box-shadow: 0 0 18px rgba(255, 122, 24, 0.75), 0 0 6px rgba(255, 179, 71, 0.8);
+      transition: width 0.28s var(--ease-aaa);
+      overflow: hidden;
+    }
+
+    /* Shimmer sweep across the glowing orange progress bar */
+    .progress-fill::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.72) 50%, transparent 100%);
+      transform: translateX(-100%);
+      animation: barShimmer 1.6s ease-in-out infinite;
     }
 
     .progress-fill.indeterminate {
-      width: 35%;
-      animation: slideIndeterminate 1.4s ease-in-out infinite;
+      width: 34%;
+      animation: slideIndeterminate 1.45s var(--ease-aaa) infinite;
+    }
+
+    @keyframes barShimmer {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(220%); }
     }
 
     @keyframes slideIndeterminate {
-      0% { transform: translateX(-110%); }
-      100% { transform: translateX(310%); }
+      0% { transform: translateX(-115%); }
+      100% { transform: translateX(315%); }
     }
 
-    /* Buttons */
-    .actions {
+    .loading-meta {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.8);
+    }
+
+    .loading-step {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: left;
+    }
+
+    .loading-pct {
+      font-weight: 800;
+      font-size: 13px;
+      color: var(--accent-secondary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+    }
+
+    .loading-cancel {
+      margin-top: 26px;
+      appearance: none;
+      background: rgba(9, 12, 20, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: rgba(226, 232, 240, 0.72);
+      padding: 7px 18px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+      cursor: pointer;
+      transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .loading-cancel:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+    }
+
+    /* ============================================================
+       4. STATE 2 — BOTTOM-CENTER DISCONNECT / RECONNECT (VALORANT STYLE)
+       ============================================================ */
+    .stage-disconnected {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 52px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 28px;
+      opacity: 0;
+      transform: translateY(18px);
+      pointer-events: none;
+      transition: opacity 0.42s var(--ease-aaa), transform 0.42s var(--ease-aaa);
+      z-index: 9;
+    }
+
+    body.state-disconnected .stage-disconnected {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .disconnect-reason {
+      max-width: 680px;
+      text-align: center;
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.55;
+      color: rgba(248, 250, 252, 0.92);
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+      margin-bottom: 20px;
+      padding: 8px 18px;
+      border-radius: 8px;
+      background: rgba(8, 10, 16, 0.48);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .disconnect-reason.is-error {
+      color: #fecaca;
+      border-color: rgba(239, 68, 68, 0.38);
+      background: rgba(45, 10, 14, 0.56);
+    }
+
+    .disconnect-reason:empty {
+      display: none;
+    }
+
+    .cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    /* Valorant-style outer frame (4px offset around clipped primary button) */
+    .val-btn-frame {
+      position: relative;
+      display: inline-block;
+      padding: 4px;
+      border: 1px solid rgba(255, 179, 71, 0.58);
+      clip-path: polygon(13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%, 0 13px);
+      transition: border-color 0.25s var(--ease-aaa), transform 0.2s var(--ease-aaa);
+    }
+
+    .val-btn-frame:hover {
+      border-color: rgba(255, 200, 110, 0.95);
+      transform: translateY(-2px);
+    }
+
+    .val-btn-frame:active {
+      transform: translateY(0) scale(0.985);
+    }
+
+    .val-btn-primary {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 50px;
+      min-width: 236px;
+      padding: 0 34px;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #090b10;
+      background: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+      clip-path: var(--cut-sm);
+      box-shadow: 0 0 28px var(--accent-glow);
+      overflow: hidden;
+    }
+
+    /* White sheen sweep across primary button on hover */
+    .val-btn-primary::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -130%;
+      width: 65%;
+      height: 100%;
+      background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
+      transform: skewX(-18deg);
+      transition: left 0.55s var(--ease-aaa);
+      pointer-events: none;
+    }
+
+    .val-btn-frame:hover .val-btn-primary::after {
+      left: 155%;
+    }
+
+    /* Matching secondary sharp-cut dark glass button */
+    .val-btn-secondary-wrap {
+      padding: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      clip-path: polygon(13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%, 0 13px);
+      transition: border-color 0.25s var(--ease-aaa), transform 0.2s var(--ease-aaa);
+    }
+
+    .val-btn-secondary-wrap:hover {
+      border-color: rgba(255, 255, 255, 0.65);
+      transform: translateY(-2px);
+    }
+
+    .val-btn-secondary-wrap:active {
+      transform: translateY(0) scale(0.985);
+    }
+
+    .val-btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 50px;
+      min-width: 184px;
+      padding: 0 28px;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: #ffffff;
+      background: rgba(8, 11, 19, 0.64);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      clip-path: var(--cut-sm);
+      transition: background 0.22s var(--ease-aaa);
+    }
+
+    .val-btn-secondary-wrap:hover .val-btn-secondary {
+      background: rgba(20, 26, 42, 0.82);
+    }
+
+    /* ============================================================
+       5. SERVER DEFERRAL / BUILD SWITCH MODAL (CENTERED GLASS)
+       ============================================================ */
+    .stage-card {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      opacity: 0;
+      transform: scale(0.97);
+      pointer-events: none;
+      transition: opacity 0.35s var(--ease-aaa), transform 0.35s var(--ease-aaa);
+      z-index: 15;
+    }
+
+    body.state-card .stage-card {
+      opacity: 1;
+      transform: scale(1);
+      pointer-events: auto;
+    }
+
+    .card-modal {
+      width: 100%;
+      max-width: 520px;
+      padding: 28px 32px;
+      background: rgba(9, 12, 21, 0.86);
+      border: 1px solid var(--glass-border-strong);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+    }
+
+    .card-eyebrow {
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--accent-secondary);
+      margin-bottom: 8px;
+    }
+
+    .card-title {
+      font-size: 22px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 14px;
+    }
+
+    .card-body {
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+      white-space: pre-line;
+      margin-bottom: 22px;
+    }
+
+    .card-actions {
       display: flex;
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
     }
 
-    .btn {
-      appearance: none;
+    .card-btn {
+      height: 40px;
+      padding: 0 22px;
       border: none;
       cursor: pointer;
       font-family: inherit;
-      font-size: 14px;
-      font-weight: 700;
-      padding: 13px 24px;
-      border-radius: 9999px;
-      transition: transform 0.16s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-    }
-
-    .btn:active {
-      transform: scale(0.97);
-    }
-
-    .btn-primary {
-      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
-      color: #0b0e16;
-      box-shadow: 0 10px 28px var(--accent-glow);
-    }
-
-    .btn-primary:hover {
-      box-shadow: 0 14px 36px rgba(255, 122, 24, 0.56);
-      transform: translateY(-1px);
-    }
-
-    .btn-ghost {
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-primary);
-      border: 1px solid var(--glass-border);
-    }
-
-    .btn-ghost:hover {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: var(--glass-border-strong);
-    }
-
-    .error-box {
-      background: rgba(239, 68, 68, 0.12);
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      border-radius: 14px;
-      padding: 16px 18px;
-      font-size: 13.5px;
-      line-height: 1.6;
-      color: #fecaca;
-      margin-bottom: 24px;
-      word-break: break-word;
-      user-select: text;
-      -webkit-user-select: text;
-    }
-
-    .card-body {
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--glass-border);
-      border-radius: 14px;
-      padding: 16px 18px;
-      font-size: 14px;
-      line-height: 1.6;
-      color: var(--text-secondary);
-      margin-bottom: 22px;
-    }
-
-    /* Footer */
-    .footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       font-size: 12px;
-      color: var(--text-muted);
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+      transition: transform 0.15s ease, opacity 0.2s ease, background 0.2s ease;
     }
 
-    .kbd {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 6px;
+    .card-btn:active { transform: scale(0.97); }
+
+    .card-btn-primary {
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      color: #090b10;
+    }
+
+    .card-btn-ghost {
       background: rgba(255, 255, 255, 0.08);
-      border: 1px solid var(--glass-border);
-      font-family: monospace;
-      color: var(--text-secondary);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+
+    .card-btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.16);
     }
   </style>
 </head>
-<body>
-  <div class="backdrop"></div>
-  <div class="grid-overlay"></div>
+<body class="state-connecting">
+  <!-- Full-bleed Dual Fate Roleplay Artwork -->
+  <div class="bg-stage">
+    <img class="bg-art" src="bg.jpg" alt="Dual Fate Roleplay" />
+  </div>
+  <div class="bg-vignette-top"></div>
+  <div class="bg-vignette-bottom"></div>
 
-  <main class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" style="padding:0;overflow:hidden;background:#080a0f;"><img src="data:image/png;base64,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" alt="DFive" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>
-        <div class="brand-text">
-          <h1>DFIVE CLIENT</h1>
-          <span>DUAL FATE ROLEPLAY</span>
-        </div>
+  <div class="hud">
+    <!-- Top-left Brand -->
+    <header class="corner-tl hud-interactive">
+      <div class="brand-logo">
+        <img src="logo.png" alt="DFive" />
       </div>
-      <div class="status-pill">
-        <span class="status-dot" id="statusDot"></span>
-        <span id="statusText">play.aststudio.online:30120</span>
+      <div class="brand-copy">
+        <h1>DFIVE CLIENT</h1>
+        <span>DUAL FATE ROLEPLAY</span>
       </div>
     </header>
 
-    <section class="center">
-      <!-- 1. Disconnected / Idle Panel (ONLY shown after disconnect or cancel) -->
-      <div class="panel" id="panelIdle">
-        <div class="eyebrow">ĐÃ NGẮT KẾT NỐI</div>
-        <h2 class="title">Dual Fate Roleplay</h2>
-        <p class="subtitle">
-          Bạn đã rời khỏi thành phố hoặc kết nối đã tạm dừng.
-          Chọn <strong>Vào lại thành phố</strong> để tiếp tục hoặc thoát về <strong>DFive Launcher</strong>.
-        </p>
-        <div class="actions">
-          <button class="btn btn-primary" id="btnReconnect">VÀO LẠI THÀNH PHỐ</button>
-          <button class="btn btn-ghost" id="btnExitIdle">Thoát về DFive Launcher</button>
-        </div>
+    <!-- Top-right Server Status Badge -->
+    <div class="corner-tr hud-interactive">
+      <div class="status-badge connecting" id="statusBadge">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">ONLINE • play.aststudio.online</span>
       </div>
+    </div>
 
-      <!-- 2. Connecting / Downloading Progress Panel (Default active on boot) -->
-      <div class="panel active" id="panelConnecting">
-        <div class="eyebrow">ĐANG KẾT NỐI MÁY CHỦ</div>
-        <h2 class="title">Đang vào Los Santos...</h2>
-        <p class="subtitle" id="connectSub">
-          Đang xác thực phiên kết nối dfive_bridge và đồng bộ tài nguyên thành phố.
-        </p>
-        <div class="progress-wrap">
-          <div class="progress-meta">
-            <span class="progress-msg" id="progressMsg">Đang khởi tạo kết nối tới Dual Fate Roleplay...</span>
-            <span class="progress-pct" id="progressPct">...</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill indeterminate" id="progressFill"></div>
-          </div>
-        </div>
-        <div class="actions">
-          <button class="btn btn-ghost" id="btnCancelConnect">Hủy kết nối</button>
-        </div>
+    <!-- Right-center Vertical Utility Rail -->
+    <aside class="utility-rail hud-interactive" aria-label="Tiện ích nhanh">
+      <button class="rail-btn" id="btnToggleAudio" data-tooltip="Âm thanh giao diện" aria-label="Âm thanh">
+        <svg id="iconAudioOn" viewBox="0 0 24 24">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="iconAudioOff" viewBox="0 0 24 24" style="display:none;">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+      </button>
+
+      <button class="rail-btn" id="btnSettings" data-tooltip="Cài đặt hiển thị" aria-label="Cài đặt">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <button class="rail-btn" id="btnConsole" data-tooltip="Mở Console kỹ thuật (F8)" aria-label="Console F8">
+        <svg viewBox="0 0 24 24" style="width:15px;height:15px;">
+          <polyline points="4 17 10 11 4 5"></polyline>
+          <line x1="12" y1="19" x2="20" y2="19"></line>
+        </svg>
+        <span class="rail-tag">F8</span>
+      </button>
+    </aside>
+
+    <!-- Lightweight Quick Settings Popover -->
+    <div class="settings-popover" id="settingsPopover">
+      <div class="settings-title">Cài đặt DFive Client</div>
+      <div class="setting-row">
+        <span>Chuyển động nền (Ken Burns)</span>
+        <button type="button" class="toggle-pill on" id="toggleMotion" aria-label="Bật/tắt chuyển động nền"></button>
       </div>
-
-      <!-- 3. Deferral / Queue Card Panel -->
-      <div class="panel" id="panelCard">
-        <div class="eyebrow">HÀNG CHỜ &amp; XÁC THỰC</div>
-        <h2 class="title" id="cardTitle">Đang xác thực kết nối</h2>
-        <div class="card-body" id="cardBody">Vui lòng chờ máy chủ xử lý...</div>
-        <div class="actions" id="cardActions">
-          <button class="btn btn-ghost" id="btnCancelCard">Hủy</button>
-        </div>
+      <div class="setting-row">
+        <span>Âm thanh giao diện</span>
+        <button type="button" class="toggle-pill on" id="toggleAudioSetting" aria-label="Bật/tắt âm thanh"></button>
       </div>
+    </div>
 
-      <!-- 4. Error / Kick / Ban Panel -->
-      <div class="panel" id="panelError">
-        <div class="eyebrow" style="color: #f87171;">NGẮT KẾT NỐI MÁY CHỦ</div>
-        <h2 class="title">Không thể kết nối</h2>
-        <div class="error-box" id="errorMessage">Đã ngắt kết nối khỏi máy chủ.</div>
-        <div class="actions">
-          <button class="btn btn-primary" id="btnRetryError">Thử kết nối lại</button>
-          <button class="btn btn-ghost" id="btnExitError">Thoát về DFive Launcher</button>
+    <!-- State 1: Center Loading / Connecting Progress Cluster -->
+    <section class="stage-connecting">
+      <div class="loading-cluster">
+        <div class="loading-heading" id="loadingHeading">ĐANG KẾT NỐI ĐẾN THÀNH PHỐ...</div>
+        <div class="progress-track">
+          <div class="progress-fill indeterminate" id="progressFill"></div>
+        </div>
+        <div class="loading-meta">
+          <span class="loading-step" id="progressMsg">Đang khởi tạo kết nối tới Dual Fate Roleplay...</span>
+          <span class="loading-pct" id="progressPct">0%</span>
+        </div>
+        <button type="button" class="loading-cancel" id="btnCancelConnect">Hủy kết nối</button>
+      </div>
+    </section>
+
+    <!-- State 2: Bottom-Center Floating Valorant CTA Buttons (ONLY on Disconnect / Error) -->
+    <section class="stage-disconnected">
+      <div class="disconnect-reason" id="disconnectReason"></div>
+      <div class="cta-row">
+        <div class="val-btn-frame">
+          <button type="button" class="val-btn-primary" id="btnReconnect">VÀO LẠI THÀNH PHỐ</button>
+        </div>
+        <div class="val-btn-secondary-wrap">
+          <button type="button" class="val-btn-secondary" id="btnExitLauncher">VỀ LAUNCHER</button>
         </div>
       </div>
     </section>
 
-    <footer class="footer">
-      <div>DFive Client • Dual Fate Roleplay</div>
-      <div>Nhấn <span class="kbd">F8</span> để mở Console kỹ thuật</div>
-    </footer>
-  </main>
+    <!-- Deferral / Build-Switch Card Modal -->
+    <section class="stage-card">
+      <div class="card-modal">
+        <div class="card-eyebrow">XÁC THỰC MÁY CHỦ</div>
+        <h2 class="card-title" id="cardTitle">Đang xác thực kết nối</h2>
+        <div class="card-body" id="cardBody">Vui lòng chờ máy chủ xử lý...</div>
+        <div class="card-actions" id="cardActions"></div>
+      </div>
+    </section>
+
+    <!-- Bottom-left Version Watermark -->
+    <footer class="corner-bl">DFive Client • Ver. 2026</footer>
+  </div>
 
   <script>
     (function () {
       const MAIN_SERVER = 'play.aststudio.online:30120';
+      const DISPLAY_HOST = 'play.aststudio.online';
 
-      const panels = {
-        idle: document.getElementById('panelIdle'),
-        connecting: document.getElementById('panelConnecting'),
-        card: document.getElementById('panelCard'),
-        error: document.getElementById('panelError')
-      };
-
+      const body = document.body;
+      const statusBadge = document.getElementById('statusBadge');
+      const statusText = document.getElementById('statusText');
+      const loadingHeading = document.getElementById('loadingHeading');
       const progressMsg = document.getElementById('progressMsg');
       const progressPct = document.getElementById('progressPct');
       const progressFill = document.getElementById('progressFill');
-      const errorMessage = document.getElementById('errorMessage');
+      const disconnectReason = document.getElementById('disconnectReason');
       const cardTitle = document.getElementById('cardTitle');
       const cardBody = document.getElementById('cardBody');
       const cardActions = document.getElementById('cardActions');
-      const statusDot = document.getElementById('statusDot');
+      const settingsPopover = document.getElementById('settingsPopover');
+      const btnToggleAudio = document.getElementById('btnToggleAudio');
+      const iconAudioOn = document.getElementById('iconAudioOn');
+      const iconAudioOff = document.getElementById('iconAudioOff');
+      const toggleMotion = document.getElementById('toggleMotion');
+      const toggleAudioSetting = document.getElementById('toggleAudioSetting');
 
       let activeCardToken = '';
       let isConnecting = false;
+      let hasUserCancelled = false;
+      let uiMuted = false;
+      let liveOnlineText = 'ONLINE • ' + DISPLAY_HOST;
 
-      function showPanel(name) {
-        Object.keys(panels).forEach((k) => {
-          panels[k].classList.toggle('active', k === name);
-        });
-        if (name === 'error') {
-          statusDot.style.background = 'var(--status-offline)';
-          statusDot.style.boxShadow = '0 0 10px var(--status-offline)';
-        } else if (name === 'connecting' || name === 'card') {
-          statusDot.style.background = 'var(--status-warn)';
-          statusDot.style.boxShadow = '0 0 10px var(--status-warn)';
+      function setState(stateName, reasonText, isError) {
+        body.classList.remove('state-connecting', 'state-disconnected', 'state-card');
+        body.classList.add('state-' + stateName);
+
+        statusBadge.classList.remove('connecting', 'offline');
+        if (stateName === 'disconnected') {
+          statusBadge.classList.add('offline');
+          statusText.textContent = 'MẤT KẾT NỐI';
+          disconnectReason.textContent = reasonText || '';
+          disconnectReason.classList.toggle('is-error', Boolean(isError));
+        } else if (stateName === 'connecting' || stateName === 'card') {
+          statusBadge.classList.add('connecting');
+          statusText.textContent = liveOnlineText;
         } else {
-          statusDot.style.background = 'var(--status-online)';
-          statusDot.style.boxShadow = '0 0 10px var(--status-online)';
+          statusText.textContent = liveOnlineText;
         }
       }
 
@@ -477,11 +975,14 @@
       function connectToHost(host) {
         const target = (host && String(host).trim()) || MAIN_SERVER;
         isConnecting = true;
-        showPanel('connecting');
-        progressMsg.textContent = 'Đang kết nối tới ' + target + '...';
-        progressPct.textContent = '...';
+        hasUserCancelled = false;
+        settingsPopover.classList.remove('open');
+        setState('connecting');
+        loadingHeading.textContent = 'ĐANG KẾT NỐI ĐẾN THÀNH PHỐ...';
+        progressMsg.textContent = 'Đang kết nối tới ' + DISPLAY_HOST + '...';
+        progressPct.textContent = '0%';
         progressFill.classList.add('indeterminate');
-        progressFill.style.width = '35%';
+        progressFill.style.width = '34%';
         nativeCall('connectTo', target);
       }
 
@@ -494,19 +995,52 @@
         setTimeout(() => nativeCall('quit', ''), 200);
       }
 
-      document.getElementById('btnReconnect').addEventListener('click', connectMainServer);
-      document.getElementById('btnRetryError').addEventListener('click', connectMainServer);
-      document.getElementById('btnExitIdle').addEventListener('click', exitToLauncher);
-      document.getElementById('btnExitError').addEventListener('click', exitToLauncher);
-      document.getElementById('btnCancelConnect').addEventListener('click', () => {
-        isConnecting = false;
-        nativeCall('cancelDefer', '');
-        showPanel('idle');
+      function updateAudioUI() {
+        btnToggleAudio.classList.toggle('muted', uiMuted);
+        iconAudioOn.style.display = uiMuted ? 'none' : 'block';
+        iconAudioOff.style.display = uiMuted ? 'block' : 'none';
+        toggleAudioSetting.classList.toggle('on', !uiMuted);
+      }
+
+      // Utility rail interactions
+      btnToggleAudio.addEventListener('click', () => {
+        uiMuted = !uiMuted;
+        updateAudioUI();
       });
-      document.getElementById('btnCancelCard').addEventListener('click', () => {
+
+      toggleAudioSetting.addEventListener('click', () => {
+        uiMuted = !uiMuted;
+        updateAudioUI();
+      });
+
+      toggleMotion.addEventListener('click', () => {
+        const isOn = toggleMotion.classList.toggle('on');
+        body.classList.toggle('motion-reduced', !isOn);
+      });
+
+      document.getElementById('btnSettings').addEventListener('click', (e) => {
+        e.stopPropagation();
+        settingsPopover.classList.toggle('open');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!settingsPopover.contains(e.target) && e.target.id !== 'btnSettings') {
+          settingsPopover.classList.remove('open');
+        }
+      });
+
+      document.getElementById('btnConsole').addEventListener('click', () => {
+        nativeCall('executeCommand', 'con_toggle');
+      });
+
+      // Primary / Secondary CTAs & Cancel
+      document.getElementById('btnReconnect').addEventListener('click', connectMainServer);
+      document.getElementById('btnExitLauncher').addEventListener('click', exitToLauncher);
+      document.getElementById('btnCancelConnect').addEventListener('click', () => {
+        hasUserCancelled = true;
         isConnecting = false;
         nativeCall('cancelDefer', '');
-        showPanel('idle');
+        setState('disconnected', 'Bạn đã hủy kết nối tới máy chủ.', false);
       });
 
       function extractCardText(node) {
@@ -544,16 +1078,25 @@
           }
           case 'connecting': {
             isConnecting = true;
-            showPanel('connecting');
-            progressMsg.textContent = 'Đang kết nối tới máy chủ Dual Fate Roleplay...';
-            progressPct.textContent = '...';
+            setState('connecting');
+            loadingHeading.textContent = 'ĐANG KẾT NỐI ĐẾN THÀNH PHỐ...';
+            progressMsg.textContent = 'Đang xác thực phiên kết nối Dual Fate Roleplay...';
+            progressPct.textContent = '0%';
             progressFill.classList.add('indeterminate');
             break;
           }
           case 'connectStatus': {
-            showPanel('connecting');
+            setState('connecting');
             const d = msg.data || {};
-            if (d.message) progressMsg.textContent = d.message;
+            if (d.message) {
+              progressMsg.textContent = d.message;
+              const lower = String(d.message).toLowerCase();
+              if (lower.includes('download') || lower.includes('mount')) {
+                loadingHeading.textContent = 'ĐANG ĐỒNG BỘ TÀI NGUYÊN THÀNH PHỐ...';
+              } else if (lower.includes('handshak') || lower.includes('variable') || lower.includes('endpoint')) {
+                loadingHeading.textContent = 'ĐANG KẾT NỐI ĐẾN THÀNH PHỐ...';
+              }
+            }
             if (typeof d.total === 'number' && d.total > 0 && typeof d.count === 'number') {
               const pct = Math.max(0, Math.min(100, Math.round((d.count / d.total) * 100)));
               progressFill.classList.remove('indeterminate');
@@ -566,7 +1109,7 @@
             break;
           }
           case 'connectCard': {
-            showPanel('card');
+            setState('card');
             const d = msg.data || {};
             activeCardToken = d.token || '';
             let parsed = null;
@@ -579,31 +1122,32 @@
             if (parsed && Array.isArray(parsed.actions)) {
               parsed.actions.forEach((act) => {
                 const btn = document.createElement('button');
-                btn.className = 'btn btn-primary';
+                btn.className = 'card-btn card-btn-primary';
                 btn.textContent = act.title || 'Xác nhận';
                 btn.addEventListener('click', () => {
                   nativeCall('submitCardResponse', JSON.stringify({
                     data: act.data || {},
                     token: activeCardToken
                   }));
-                  showPanel('connecting');
+                  setState('connecting');
                 });
                 cardActions.appendChild(btn);
               });
             }
             const cancelBtn = document.createElement('button');
-            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.className = 'card-btn card-btn-ghost';
             cancelBtn.textContent = 'Hủy';
             cancelBtn.addEventListener('click', () => {
+              hasUserCancelled = true;
               isConnecting = false;
               nativeCall('cancelDefer', '');
-              showPanel('idle');
+              setState('disconnected', 'Đã hủy xác thực kết nối.', false);
             });
             cardActions.appendChild(cancelBtn);
             break;
           }
           case 'connectBuildSwitchRequest': {
-            showPanel('card');
+            setState('card');
             const d = msg.data || {};
             const targetBuild = d.build || d.executable || '?';
             const targetPure = typeof d.pureLevel === 'number' ? d.pureLevel : 0;
@@ -621,33 +1165,35 @@
               if (autoTimer) clearTimeout(autoTimer);
               nativeCall('submitCardResponse', JSON.stringify({ data: { action }, token: '' }));
               if (action === 'ok') {
-                showPanel('connecting');
+                setState('connecting');
+                loadingHeading.textContent = 'ĐANG CHUYỂN PHIÊN BẢN GTA V...';
                 progressMsg.textContent = 'Đang chuyển sang Build ' + targetBuild + '...';
                 progressPct.textContent = '...';
                 progressFill.classList.add('indeterminate');
               } else {
+                hasUserCancelled = true;
                 isConnecting = false;
-                showPanel('idle');
+                setState('disconnected', 'Đã hủy chuyển phiên bản máy chủ.', false);
               }
             };
 
             const autoTimer = setTimeout(() => sendBuildAction('ok'), 1200);
 
             const okBtn = document.createElement('button');
-            okBtn.className = 'btn btn-primary';
-            okBtn.textContent = 'Đồng ý & Khởi động lại ngay';
+            okBtn.className = 'card-btn card-btn-primary';
+            okBtn.textContent = 'Đồng ý & Khởi động lại';
             okBtn.addEventListener('click', () => sendBuildAction('ok'));
             cardActions.appendChild(okBtn);
 
             const cancelBtn = document.createElement('button');
-            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.className = 'card-btn card-btn-ghost';
             cancelBtn.textContent = 'Hủy';
             cancelBtn.addEventListener('click', () => sendBuildAction('cancel'));
             cardActions.appendChild(cancelBtn);
             break;
           }
           case 'connectBuildSwitch': {
-            showPanel('card');
+            setState('card');
             const d = msg.data || {};
             cardTitle.textContent = d.title || 'Xác nhận chuyển phiên bản';
             cardBody.textContent = d.content || 'DFive Client cần tải/cập nhật bộ đệm phiên bản mới của máy chủ.';
@@ -659,22 +1205,23 @@
               responded = true;
               nativeCall('submitCardResponse', JSON.stringify({ data: { action }, token: '' }));
               if (action === 'ok') {
-                showPanel('connecting');
+                setState('connecting');
                 progressMsg.textContent = 'Đang áp dụng cấu hình máy chủ...';
               } else {
+                hasUserCancelled = true;
                 isConnecting = false;
-                showPanel('idle');
+                setState('disconnected', 'Đã hủy cập nhật bộ đệm phiên bản.', false);
               }
             };
 
             const okBtn = document.createElement('button');
-            okBtn.className = 'btn btn-primary';
+            okBtn.className = 'card-btn card-btn-primary';
             okBtn.textContent = 'Đồng ý';
             okBtn.addEventListener('click', () => sendDialogAction('ok'));
             cardActions.appendChild(okBtn);
 
             const cancelBtn = document.createElement('button');
-            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.className = 'card-btn card-btn-ghost';
             cancelBtn.textContent = 'Hủy';
             cancelBtn.addEventListener('click', () => sendDialogAction('cancel'));
             cardActions.appendChild(cancelBtn);
@@ -682,13 +1229,12 @@
           }
           case 'connectFailed': {
             isConnecting = false;
-            showPanel('error');
-            errorMessage.textContent = msg.message || 'Không thể kết nối tới máy chủ Dual Fate Roleplay.';
+            setState('disconnected', msg.message || 'Không thể kết nối tới máy chủ Dual Fate Roleplay.', true);
             break;
           }
           case 'disconnect': {
             isConnecting = false;
-            showPanel('idle');
+            setState('disconnected', msg.message || 'Đã ngắt kết nối khỏi máy chủ Dual Fate Roleplay.', false);
             break;
           }
         }
@@ -696,10 +1242,7 @@
 
       // CRITICAL Cfx handshake:
       // 1. Mark message handler ready and replay queued C++ frameCall messages (e.g. CLI +connect).
-      //    NUIClient::OnLoadEnd injects window.nuiInternalCallMessages AFTER inline script parsing,
-      //    so we flush both immediately and on window 'load' + short timer.
       // 2. Invoke 'getMinModeInfo' so Cfx calls UiDone() + ShowWindow(hWnd, SW_SHOW) + SetForegroundWindow(hWnd).
-      //    Without 'getMinModeInfo', GTA V stays hidden in the background forever!
       function completeNuiHandshake() {
         window.nuiInternalHandledMessages = true;
         if (typeof window.nuiInternalCallMessages === 'function') {
@@ -715,12 +1258,8 @@
       });
 
       // Fallback auto-connect if DFive Client was launched directly without CLI +connect
-      let hasUserCancelled = false;
-      document.getElementById('btnCancelConnect').addEventListener('click', () => {
-        hasUserCancelled = true;
-      });
       setTimeout(() => {
-        if (!isConnecting && !hasUserCancelled && panels.connecting.classList.contains('active')) {
+        if (!isConnecting && !hasUserCancelled && body.classList.contains('state-connecting')) {
           connectMainServer();
         }
       }, 2500);
