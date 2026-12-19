@@ -456,8 +456,10 @@ jobs:
     if: >-
       ${{
         !cancelled() &&
-        github.event_name == 'workflow_dispatch' &&
-        inputs.publish_release != false &&
+        (
+          (github.event_name == 'push' && github.ref == 'refs/heads/dfive-custom') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release != false)
+        ) &&
         (needs.build_client.result == 'success' || needs.build_server.result == 'success') &&
         needs.build_client.result != 'failure' &&
         needs.build_server.result != 'failure'
