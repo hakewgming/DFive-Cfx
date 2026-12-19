@@ -8,14 +8,19 @@ on:
         required: true
         type: string
       tag:
-        description: 'Release tag (e.g. v2026.12.19-1462ddb5f-uifix)'
+        description: 'Release tag (e.g. v2026.12.19-f01868f97-gluefix)'
         required: true
         type: string
       repack_ui:
         description: 'Rebuild citizen/ui.zip cleanly from dfive/client-ui & ext/ui-build/data'
         required: false
-        default: true
+        default: false
         type: boolean
+      glue_hotfix_run_id:
+        description: 'Optional Workflow Run ID containing DFive-glue-hotfix artifact (patches glue.dll into DFiveClient.zip)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -43,55 +48,98 @@ jobs:
             -D release-assets
           ls -lh release-assets
 
-      - name: Rebuild citizen/ui.zip with exact POSIX root paths and update manifest.json
-        if: ${{ inputs.repack_ui }}
+      - name: Download DFive-glue-hotfix artifact (if specified)
+        if: ${{ inputs.glue_hotfix_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p hotfix-assets
+          gh run download "${{ inputs.glue_hotfix_run_id }}" \
+            --repo "${{ github.repository }}" \
+            -n "DFive-glue-hotfix" \
+            -D hotfix-assets
+          ls -lh hotfix-assets
+
+      - name: Repack DFiveClient.zip (UI / glue.dll) & re-sign manifest.json
+        if: ${{ inputs.repack_ui || inputs.glue_hotfix_run_id != '' }}
         env:
           DFIVE_MANIFEST_PRIVATE_KEY: ${{ secrets.DFIVE_MANIFEST_PRIVATE_KEY }}
+          REPACK_UI: ${{ inputs.repack_ui }}
+          GLUE_HOTFIX_RUN_ID: ${{ inputs.glue_hotfix_run_id }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           python3 - <<'PY'
-          import base64, hashlib, json, os, shutil, subprocess, tempfile, zipfile
+          import base64, datetime, hashlib, json, os, shutil, subprocess, tempfile, zipfile
 
-          stage = "/tmp/ui_repack"
-          if os.path.exists(stage):
-              shutil.rmtree(stage)
-          os.makedirs(os.path.join(stage, "app"), exist_ok=True)
+          repack_ui = os.environ.get("REPACK_UI", "").lower() == "true"
+          glue_run_id = os.environ.get("GLUE_HOTFIX_RUN_ID", "").strip()
+          release_tag = os.environ.get("RELEASE_TAG", "").strip()
 
-          for name in ["root.html", "jquery.js", "mustache.js", "jquery.mustache.js"]:
-              src = os.path.join("ext/ui-build/data", name)
-              if os.path.exists(src):
-                  shutil.copy2(src, os.path.join(stage, name))
-          shutil.copytree("dfive/client-ui/app", os.path.join(stage, "app"), dirs_exist_ok=True)
+          replacements = {}
 
-          new_ui_zip = "/tmp/citizen_ui_clean.zip"
-          with zipfile.ZipFile(new_ui_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-              for root, _, files in os.walk(stage):
-                  for fn in sorted(files):
-                      full = os.path.join(root, fn)
-                      rel = os.path.relpath(full, stage).replace("\\", "/")
-                      zf.write(full, arcname=rel)
+          if repack_ui:
+              stage = "/tmp/ui_repack"
+              if os.path.exists(stage):
+                  shutil.rmtree(stage)
+              os.makedirs(os.path.join(stage, "app"), exist_ok=True)
 
-          with zipfile.ZipFile(new_ui_zip, "r") as zf:
-              names = zf.namelist()
-              print("Clean citizen/ui.zip entries:", names)
-              assert "root.html" in names and "app/index.html" in names, f"Missing required entries: {names}"
+              for name in ["root.html", "jquery.js", "mustache.js", "jquery.mustache.js"]:
+                  src = os.path.join("ext/ui-build/data", name)
+                  if os.path.exists(src):
+                      shutil.copy2(src, os.path.join(stage, name))
+              shutil.copytree("dfive/client-ui/app", os.path.join(stage, "app"), dirs_exist_ok=True)
 
-          ui_bytes = open(new_ui_zip, "rb").read()
-          ui_sha = hashlib.sha256(ui_bytes).hexdigest()
-          ui_size = len(ui_bytes)
+              new_ui_zip = "/tmp/citizen_ui_clean.zip"
+              with zipfile.ZipFile(new_ui_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+                  for root, _, files in os.walk(stage):
+                      for fn in sorted(files):
+                          full = os.path.join(root, fn)
+                          rel = os.path.relpath(full, stage).replace("\\", "/")
+                          zf.write(full, arcname=rel)
 
-          # Replace citizen/ui.zip inside DFiveClient.zip
+              with zipfile.ZipFile(new_ui_zip, "r") as zf:
+                  names = zf.namelist()
+                  print("Clean citizen/ui.zip entries:", names)
+                  assert "root.html" in names and "app/index.html" in names, f"Missing required entries: {names}"
+
+              ui_bytes = open(new_ui_zip, "rb").read()
+              replacements["citizen/ui.zip"] = {
+                  "bytes": ui_bytes,
+                  "sha256": hashlib.sha256(ui_bytes).hexdigest(),
+                  "size": len(ui_bytes),
+              }
+
+          if glue_run_id:
+              glue_path = None
+              for root, _, files in os.walk("hotfix-assets"):
+                  for fn in files:
+                      if fn.lower() == "glue.dll":
+                          glue_path = os.path.join(root, fn)
+                          break
+              assert glue_path and os.path.exists(glue_path), "glue.dll not found in hotfix-assets"
+              glue_bytes = open(glue_path, "rb").read()
+              replacements["glue.dll"] = {
+                  "bytes": glue_bytes,
+                  "sha256": hashlib.sha256(glue_bytes).hexdigest(),
+                  "size": len(glue_bytes),
+              }
+              print(f"Loaded hotfix glue.dll: size={len(glue_bytes)}, sha256={replacements['glue.dll']['sha256']}")
+
+          # Patch entries inside DFiveClient.zip
           orig_zip = "release-assets/DFiveClient.zip"
           patched_zip = "/tmp/DFiveClient_patched.zip"
-          replaced = False
+          seen = set()
           with zipfile.ZipFile(orig_zip, "r") as zin, zipfile.ZipFile(patched_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
               for item in zin.infolist():
-                  if item.filename.replace("\\", "/") == "citizen/ui.zip":
-                      zout.writestr("citizen/ui.zip", ui_bytes)
-                      replaced = True
+                  norm = item.filename.replace("\\", "/")
+                  if norm in replacements:
+                      zout.writestr(norm, replacements[norm]["bytes"])
+                      seen.add(norm)
                   else:
                       zout.writestr(item, zin.read(item.filename))
-              if not replaced:
-                  zout.writestr("citizen/ui.zip", ui_bytes)
+              for norm, meta in replacements.items():
+                  if norm not in seen:
+                      zout.writestr(norm, meta["bytes"])
           shutil.move(patched_zip, orig_zip)
 
           # Recompute exact SHA-256 and byte size of the repacked DFiveClient.zip
@@ -103,14 +151,26 @@ jobs:
                   zip_size += len(chunk)
           zip_sha = h.hexdigest()
 
-          # Update manifest.json (both files[citizen/ui.zip] AND archive.{size,sha256}) + re-sign
+          # Update manifest.json (version, files[], archive.{size,sha256}) + re-sign
           manifest_path = "release-assets/manifest.json"
           if os.path.exists(manifest_path):
               m = json.load(open(manifest_path, "r", encoding="utf-8"))
-              for entry in m.get("files", []):
-                  if entry.get("path", "").replace("\\", "/") == "citizen/ui.zip":
-                      entry["sha256"] = ui_sha
-                      entry["size"] = ui_size
+              if release_tag:
+                  m["version"] = release_tag.lstrip("v")
+              m["builtAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
+
+              files_list = m.get("files", [])
+              updated_paths = set()
+              for entry in files_list:
+                  p = entry.get("path", "").replace("\\", "/")
+                  if p in replacements:
+                      entry["sha256"] = replacements[p]["sha256"]
+                      entry["size"] = replacements[p]["size"]
+                      updated_paths.add(p)
+              for p, meta in replacements.items():
+                  if p not in updated_paths:
+                      files_list.append({"path": p, "size": meta["size"], "sha256": meta["sha256"]})
+
               if "archive" in m and isinstance(m["archive"], dict):
                   m["archive"]["size"] = zip_size
                   m["archive"]["sha256"] = zip_sha
@@ -138,7 +198,7 @@ jobs:
               with open(manifest_path, "w", encoding="utf-8") as f:
                   json.dump(m, f, indent=2)
 
-          print(f"Repacked DFiveClient.zip OK: size={zip_size}, sha256={zip_sha}")
+          print(f"Repacked DFiveClient.zip OK: version={m.get('version')}, size={zip_size}, sha256={zip_sha}")
           PY
 
       - name: Publish GitHub Release
@@ -147,9 +207,8 @@ jobs:
           tag_name: ${{ inputs.tag }}
           name: DFive-Cfx ${{ inputs.tag }}
           body: |
-            Bản Release DFive Client mới nhất (từ build run #${{ inputs.run_id }}):
-            - **Fix triệt để lỗi cửa sổ GTA V bị ẩn & không tự `+connect`**: sửa lỗi đường dẫn sai prefix `a5/app/index.html` trong `citizen/ui.zip` (do 8.3 short path `$env:TEMP` trên Windows runner) thành đúng `app/index.html` & `root.html`.
-            - Đầy đủ logo DFive, màn hình loading ngang `640x340` Obsidian-Amber, và bắt tay `getMinModeInfo` + `nuiInternalCallMessages`.
+            Bản Release DFive Client mới nhất (base build #${{ inputs.run_id }}${{ inputs.glue_hotfix_run_id != '' && format(', hotfix glue.dll #{0}', inputs.glue_hotfix_run_id) || '' }}):
+            - Đã cập nhật và ký số lại `DFiveClient.zip` + `manifest.json` (`RSA-SHA256`) để `Launcher_DFive` tự động phát hiện và cập nhật.
           make_latest: true
           files: |
             release-assets/*
