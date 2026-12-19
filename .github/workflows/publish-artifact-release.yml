@@ -45,9 +45,11 @@ jobs:
 
       - name: Rebuild citizen/ui.zip with exact POSIX root paths and update manifest.json
         if: ${{ inputs.repack_ui }}
+        env:
+          DFIVE_MANIFEST_PRIVATE_KEY: ${{ secrets.DFIVE_MANIFEST_PRIVATE_KEY }}
         run: |
           python3 - <<'PY'
-          import hashlib, json, os, shutil, zipfile
+          import base64, hashlib, json, os, shutil, subprocess, tempfile, zipfile
 
           stage = "/tmp/ui_repack"
           if os.path.exists(stage):
@@ -92,7 +94,16 @@ jobs:
                   zout.writestr("citizen/ui.zip", ui_bytes)
           shutil.move(patched_zip, orig_zip)
 
-          # Update manifest.json entry for citizen/ui.zip
+          # Recompute exact SHA-256 and byte size of the repacked DFiveClient.zip
+          h = hashlib.sha256()
+          zip_size = 0
+          with open(orig_zip, "rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+                  zip_size += len(chunk)
+          zip_sha = h.hexdigest()
+
+          # Update manifest.json (both files[citizen/ui.zip] AND archive.{size,sha256}) + re-sign
           manifest_path = "release-assets/manifest.json"
           if os.path.exists(manifest_path):
               m = json.load(open(manifest_path, "r", encoding="utf-8"))
@@ -100,9 +111,34 @@ jobs:
                   if entry.get("path", "").replace("\\", "/") == "citizen/ui.zip":
                       entry["sha256"] = ui_sha
                       entry["size"] = ui_size
+              if "archive" in m and isinstance(m["archive"], dict):
+                  m["archive"]["size"] = zip_size
+                  m["archive"]["sha256"] = zip_sha
+              m.pop("signature", None)
+
+              priv_pem = os.environ.get("DFIVE_MANIFEST_PRIVATE_KEY", "").strip()
+              if priv_pem:
+                  canonical = json.dumps(m, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                  with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as kf:
+                      kf.write(priv_pem)
+                      key_path = kf.name
+                  try:
+                      sig_bytes = subprocess.check_output(
+                          ["openssl", "dgst", "-sha256", "-sign", key_path],
+                          input=canonical,
+                      )
+                      m["signature"] = {
+                          "algorithm": "RSA-SHA256",
+                          "value": base64.b64encode(sig_bytes).decode("ascii"),
+                      }
+                      print("Re-signed manifest.json with RSA-SHA256.")
+                  finally:
+                      os.remove(key_path)
+
               with open(manifest_path, "w", encoding="utf-8") as f:
                   json.dump(m, f, indent=2)
-          print(f"Repacked citizen/ui.zip OK: size={ui_size}, sha256={ui_sha}")
+
+          print(f"Repacked DFiveClient.zip OK: size={zip_size}, sha256={zip_sha}")
           PY
 
       - name: Publish GitHub Release
