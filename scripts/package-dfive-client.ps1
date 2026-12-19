@@ -198,22 +198,23 @@ try {
             Write-Host "Packaging custom DFive Client In-Game UI into citizen\ui.zip..."
             $uiTempStage = Join-Path $env:TEMP "dfive_ui_stage_$([System.Guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Force -Path (Join-Path $uiTempStage 'app') | Out-Null
+            $uiTempStageFull = (Get-Item -LiteralPath $uiTempStage).FullName.TrimEnd('\', '/')
             try {
                 foreach ($rootAsset in @('root.html', 'jquery.js', 'mustache.js', 'jquery.mustache.js')) {
                     $srcAsset = Join-Path $rootUiDataDir $rootAsset
                     if (Test-Path $srcAsset) {
-                        Copy-Item -Path $srcAsset -Destination $uiTempStage -Force
+                        Copy-Item -Path $srcAsset -Destination $uiTempStageFull -Force
                     }
                 }
-                Copy-Item -Path (Join-Path $customUiDir 'app\*') -Destination (Join-Path $uiTempStage 'app') -Recurse -Force
+                Copy-Item -Path (Join-Path $customUiDir 'app\*') -Destination (Join-Path $uiTempStageFull 'app') -Recurse -Force
                 $targetUiZip = Join-Path $citizenDir 'ui.zip'
                 if (Test-Path $targetUiZip) { Remove-Item -Force $targetUiZip }
                 Add-Type -AssemblyName System.IO.Compression
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 $zipArchive = [System.IO.Compression.ZipFile]::Open($targetUiZip, [System.IO.Compression.ZipArchiveMode]::Create)
                 try {
-                    Get-ChildItem -Path $uiTempStage -File -Recurse | ForEach-Object {
-                        $entryName = $_.FullName.Substring($uiTempStage.Length + 1).Replace('\', '/')
+                    Get-ChildItem -Path $uiTempStageFull -File -Recurse | ForEach-Object {
+                        $entryName = $_.FullName.Substring($uiTempStageFull.Length + 1).Replace('\', '/')
                         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                             $zipArchive,
                             $_.FullName,
@@ -224,8 +225,22 @@ try {
                 } finally {
                     $zipArchive.Dispose()
                 }
+
+                # Verify citizen/ui.zip contains exact POSIX root entries expected by VFSZipFile::FindEntry
+                $verifyZip = [System.IO.Compression.ZipFile]::OpenRead($targetUiZip)
+                try {
+                    $entryNames = @($verifyZip.Entries | ForEach-Object { $_.FullName })
+                    foreach ($reqEntry in @('root.html', 'app/index.html')) {
+                        if ($entryNames -notcontains $reqEntry) {
+                            throw "citizen/ui.zip verification failed: missing '$reqEntry'. Found: $($entryNames -join ', ')"
+                        }
+                    }
+                    Write-Host "Verified citizen/ui.zip entries: $($entryNames -join ', ')"
+                } finally {
+                    $verifyZip.Dispose()
+                }
             } finally {
-                if (Test-Path $uiTempStage) { Remove-Item -Recurse -Force $uiTempStage -ErrorAction SilentlyContinue }
+                if (Test-Path $uiTempStageFull) { Remove-Item -Recurse -Force $uiTempStageFull -ErrorAction SilentlyContinue }
             }
         } else {
             $uiZip = Join-Path $RepoRoot 'ext\ui-build\data.zip'

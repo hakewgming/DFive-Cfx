@@ -8,9 +8,14 @@ on:
         required: true
         type: string
       tag:
-        description: 'Release tag (e.g. v2026.12.19-1462ddb5f)'
+        description: 'Release tag (e.g. v2026.12.19-1462ddb5f-uifix)'
         required: true
         type: string
+      repack_ui:
+        description: 'Rebuild citizen/ui.zip cleanly from dfive/client-ui & ext/ui-build/data'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -21,6 +26,12 @@ jobs:
     name: Publish Artifact to GitHub Release
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository (for UI assets)
+        if: ${{ inputs.repack_ui }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download DFiveClient-Release artifact from run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -32,6 +43,68 @@ jobs:
             -D release-assets
           ls -lh release-assets
 
+      - name: Rebuild citizen/ui.zip with exact POSIX root paths and update manifest.json
+        if: ${{ inputs.repack_ui }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, zipfile
+
+          stage = "/tmp/ui_repack"
+          if os.path.exists(stage):
+              shutil.rmtree(stage)
+          os.makedirs(os.path.join(stage, "app"), exist_ok=True)
+
+          for name in ["root.html", "jquery.js", "mustache.js", "jquery.mustache.js"]:
+              src = os.path.join("ext/ui-build/data", name)
+              if os.path.exists(src):
+                  shutil.copy2(src, os.path.join(stage, name))
+          shutil.copy2("dfive/client-ui/app/index.html", os.path.join(stage, "app/index.html"))
+
+          new_ui_zip = "/tmp/citizen_ui_clean.zip"
+          with zipfile.ZipFile(new_ui_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for root, _, files in os.walk(stage):
+                  for fn in sorted(files):
+                      full = os.path.join(root, fn)
+                      rel = os.path.relpath(full, stage).replace("\\", "/")
+                      zf.write(full, arcname=rel)
+
+          with zipfile.ZipFile(new_ui_zip, "r") as zf:
+              names = zf.namelist()
+              print("Clean citizen/ui.zip entries:", names)
+              assert "root.html" in names and "app/index.html" in names, f"Missing required entries: {names}"
+
+          ui_bytes = open(new_ui_zip, "rb").read()
+          ui_sha = hashlib.sha256(ui_bytes).hexdigest()
+          ui_size = len(ui_bytes)
+
+          # Replace citizen/ui.zip inside DFiveClient.zip
+          orig_zip = "release-assets/DFiveClient.zip"
+          patched_zip = "/tmp/DFiveClient_patched.zip"
+          replaced = False
+          with zipfile.ZipFile(orig_zip, "r") as zin, zipfile.ZipFile(patched_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+              for item in zin.infolist():
+                  if item.filename.replace("\\", "/") == "citizen/ui.zip":
+                      zout.writestr("citizen/ui.zip", ui_bytes)
+                      replaced = True
+                  else:
+                      zout.writestr(item, zin.read(item.filename))
+              if not replaced:
+                  zout.writestr("citizen/ui.zip", ui_bytes)
+          shutil.move(patched_zip, orig_zip)
+
+          # Update manifest.json entry for citizen/ui.zip
+          manifest_path = "release-assets/manifest.json"
+          if os.path.exists(manifest_path):
+              m = json.load(open(manifest_path, "r", encoding="utf-8"))
+              for entry in m.get("files", []):
+                  if entry.get("path", "").replace("\\", "/") == "citizen/ui.zip":
+                      entry["sha256"] = ui_sha
+                      entry["size"] = ui_size
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  json.dump(m, f, indent=2)
+          print(f"Repacked citizen/ui.zip OK: size={ui_size}, sha256={ui_sha}")
+          PY
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -39,9 +112,8 @@ jobs:
           name: DFive-Cfx ${{ inputs.tag }}
           body: |
             Bản Release DFive Client mới nhất (từ build run #${{ inputs.run_id }}):
-            - Fix hiện cửa sổ GTA V ngay khi khởi động (`getMinModeInfo` + `nuiInternalCallMessages` + POSIX `citizen/ui.zip`).
-            - Bỏ hoàn toàn icon chữ A FiveM, thay logo DFive đa độ phân giải cho file `.exe`, Taskbar và UI trong game.
-            - Thiết kế lại màn hình loading (splash screen) ngang `640x340` Obsidian-Amber đồng bộ với DFive Launcher.
+            - **Fix triệt để lỗi cửa sổ GTA V bị ẩn & không tự `+connect`**: sửa lỗi đường dẫn sai prefix `a5/app/index.html` trong `citizen/ui.zip` (do 8.3 short path `$env:TEMP` trên Windows runner) thành đúng `app/index.html` & `root.html`.
+            - Đầy đủ logo DFive, màn hình loading ngang `640x340` Obsidian-Amber, và bắt tay `getMinModeInfo` + `nuiInternalCallMessages`.
           make_latest: true
           files: |
             release-assets/*
