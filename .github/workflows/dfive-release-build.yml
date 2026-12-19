@@ -31,6 +31,10 @@ on:
         description: 'Build DFive FXServer (server Release)'
         type: boolean
         default: false
+      build_glue_only:
+        description: 'Fast hotfix: build only glue.dll (+ glue.pdb) and upload artifact (skips FXServer, packaging, Release)'
+        type: boolean
+        default: false
       version:
         description: 'Release version tag (leave empty for auto date-sha)'
         required: false
@@ -56,6 +60,7 @@ jobs:
     outputs:
       client: ${{ steps.decide.outputs.client }}
       server: ${{ steps.decide.outputs.server }}
+      glue_only: ${{ steps.decide.outputs.glue_only }}
     steps:
       - name: Checkout (shallow)
         if: ${{ github.event_name != 'workflow_dispatch' }}
@@ -105,11 +110,19 @@ jobs:
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "client=${{ inputs.build_client }}" >> "$GITHUB_OUTPUT"
-            echo "server=${{ inputs.build_server }}" >> "$GITHUB_OUTPUT"
+            if [ "${{ inputs.build_glue_only }}" = "true" ]; then
+              echo "client=false" >> "$GITHUB_OUTPUT"
+              echo "server=false" >> "$GITHUB_OUTPUT"
+              echo "glue_only=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "client=${{ inputs.build_client }}" >> "$GITHUB_OUTPUT"
+              echo "server=${{ inputs.build_server }}" >> "$GITHUB_OUTPUT"
+              echo "glue_only=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "client=${{ steps.filter.outputs.client }}" >> "$GITHUB_OUTPUT"
             echo "server=${{ steps.filter.outputs.server }}" >> "$GITHUB_OUTPUT"
+            echo "glue_only=false" >> "$GITHUB_OUTPUT"
           fi
 
   build_client:
@@ -267,6 +280,173 @@ jobs:
             C:/b/five/dist/DFiveClient.zip
             C:/b/five/dist/manifest.json
           retention-days: 30
+
+  build_glue_hotfix:
+    name: Build DFive glue.dll Hotfix (five Release)
+    needs: [detect_changes]
+    if: ${{ needs.detect_changes.outputs.glue_only == 'true' }}
+    # SELF-HOSTED: change to `[self-hosted, windows, x64]` when moving to a personal PC / Windows VPS
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      PROGRAM: five
+    steps:
+      - name: Checkout cache-key metadata (shallow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            fxd.ps1
+            prebuild.cmd
+            .gitmodules
+            vendor/cef/cef_build_name.txt
+
+      - name: Cache CEF archive (fxd get-chrome)
+        uses: actions/cache@v4
+        with:
+          path: C:/b/five/code/build/*.zip
+          key: cef-five-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            cef-five-${{ runner.os }}-
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-five-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            nuget-five-${{ runner.os }}-
+
+      - name: Cache Yarn & pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/Yarn/Cache
+            ~/AppData/Local/pip/Cache
+          key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
+          restore-keys: |
+            yarn-pip-${{ runner.os }}-
+
+      - name: Checkout repository & shallow submodules to C:\b\five
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ROOT_REPO="C:/b/five"
+          echo "ROOT_REPO=$ROOT_REPO" >> "$GITHUB_ENV"
+
+          mkdir -p "$ROOT_REPO" && cd "$ROOT_REPO"
+          if [ ! -d ".git" ]; then
+            git init .
+            git config core.symlinks true
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          else
+            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          git fetch origin "${GITHUB_SHA}" --depth=1
+          git checkout -B "${GITHUB_REF_NAME}" FETCH_HEAD
+          git submodule update --jobs=16 --init --depth 1
+
+      - name: Prepare Python setuptools
+        shell: pwsh
+        run: |
+          py -m pip install --upgrade pip setuptools
+
+      - name: Inject DFive version (cfx_version.h)
+        shell: pwsh
+        run: |
+          $shortSha = "${{ github.sha }}".Substring(0, 9)
+          $runNum = "${{ github.run_number }}"
+          $verTag = "${{ inputs.version }}"
+          if (-not $verTag) {
+            $dateTag = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
+            $verTag = "v$dateTag-$shortSha"
+          }
+          $gitDesc = "${{ github.ref_name }} $verTag (run.$runNum) win32"
+          $versionHeader = @(
+            '#pragma once'
+            "#define GIT_DESCRIPTION `"$gitDesc`""
+            "#define GIT_TAG `"v1.0.0.$runNum`""
+            "#define BUILD_ID `"dfive-$runNum-$shortSha`""
+          ) -join "`n"
+          $headerPath = Join-Path $env:ROOT_REPO 'code\shared\cfx_version.h'
+          [System.IO.File]::WriteAllText($headerPath, "$versionHeader`n", [System.Text.Encoding]::ASCII)
+          Get-Content $headerPath
+
+      - name: Compile glue.dll only (Release)
+        shell: bash
+        run: |
+          cd "$ROOT_REPO"
+          PLATFORM=
+          SDK_DIR="/c/Program Files (x86)/Windows Kits/10/Include"
+          WIN_SDK=""
+          for candidate in 10.0.22000.0 10.0.22621.0; do
+            if [ -d "$SDK_DIR/$candidate" ]; then
+              WIN_SDK="$candidate"
+              break
+            fi
+          done
+          if [ -z "$WIN_SDK" ]; then
+            WIN_SDK=$(ls -1 "$SDK_DIR" | grep -E '^10\.0\.' | sort -V | tail -n 1)
+          fi
+          echo "Using installed Windows SDK: $WIN_SDK"
+          if [ -z "$WIN_SDK" ]; then
+            echo "::error::No Windows 10/11 SDK found in $SDK_DIR"
+            exit 1
+          fi
+
+          pwsh ./fxd.ps1 get-chrome
+          ./prebuild.cmd
+          pwsh ./fxd.ps1 gen -game five
+
+          cd code/build/five
+          if grep -q '"components"' CitizenMP.sln; then
+            GLUE_TARGET='components\glue'
+          else
+            GLUE_TARGET='glue'
+          fi
+          echo "Building MSBuild target: $GLUE_TARGET"
+
+          set +e
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MsBuild.exe" CitizenMP.sln \
+            -t:"$GLUE_TARGET" -restore -p:RestorePackagesConfig=true -p:preferredtoolarchitecture=x64 \
+            -p:configuration=release -p:WindowsTargetPlatformVersion="$WIN_SDK" \
+            -maxcpucount:4 -v:q -fl1 "-flp1:logfile=errors.log;errorsonly"
+          MSBUILD_ERROR=$?
+          set -e
+          if [ $MSBUILD_ERROR -ne 0 ]; then
+            echo "::error::Failed to build glue target ($GLUE_TARGET), MSBuild returned with error code: $MSBUILD_ERROR"
+            cat errors.log || true
+            exit $MSBUILD_ERROR
+          fi
+
+      - name: Verify glue.dll & glue.pdb output
+        shell: pwsh
+        run: |
+          $dll = "C:\b\five\code\bin\five\release\glue.dll"
+          $pdb = "C:\b\five\code\bin\five\release\dbg\glue.pdb"
+          if (-not (Test-Path $dll)) {
+            throw "Missing built binary: $dll"
+          }
+          $dllInfo = Get-Item $dll
+          $hash = (Get-FileHash -Path $dll -Algorithm SHA256).Hash
+          Write-Host "Built glue.dll: $($dllInfo.Length) bytes | SHA256=$hash"
+          if (Test-Path $pdb) {
+            $pdbInfo = Get-Item $pdb
+            Write-Host "Built glue.pdb: $($pdbInfo.Length) bytes"
+          } else {
+            Write-Warning "glue.pdb not found at $pdb"
+          }
+
+      - name: Upload DFive-glue-hotfix artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DFive-glue-hotfix
+          path: |
+            C:/b/five/code/bin/five/release/glue.dll
+            C:/b/five/code/bin/five/release/dbg/glue.pdb
+          if-no-files-found: error
+          retention-days: 14
 
   build_server:
     name: Build DFive FXServer (server Release)

@@ -234,7 +234,7 @@ NetLibrary* netLibrary;
 static bool g_connected;
 static std::mutex g_pendingConnectMutex;
 static bool g_netLibraryReady = false;
-static bool g_gameMainFrameReady = false;
+static bool g_gameFrameReady = false;
 static std::string g_pendingConnectHost;
 static std::string g_pendingConnectParams;
 static bool g_pendingConnectFromUI = false;
@@ -294,13 +294,16 @@ static void ConnectTo(const std::string& hostnameStr, bool fromUI = false, const
 		std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
 		auto* resMan = Instance<fx::ResourceManager>::GetOptional();
 		auto* netLibInst = Instance<NetLibrary>::GetOptional();
-		if (!g_gameMainFrameReady || !g_netLibraryReady || !netLibrary || !netLibInst || !resMan)
+		auto* coreGameInit = Instance<ICoreGameInit>::GetOptional();
+		const bool netLibOk = (g_netLibraryReady && netLibrary != nullptr && netLibInst != nullptr);
+		if (!g_gameFrameReady || !netLibOk || !resMan || !coreGameInit)
 		{
-			trace("ConnectTo(%s) called before game & NetLibrary are ready (netLib=%d, mainFrame=%d, resMan=%d); queuing until INIT_CORE completes.\n",
+			trace("ConnectTo(%s) called before game & NetLibrary are ready (netLib=%d, resMan=%d, coreGameInit=%d, gameFrame=%d); queuing until OnGameFrame is ready.\n",
 				hostnameStr,
-				(g_netLibraryReady && netLibrary != nullptr && netLibInst != nullptr) ? 1 : 0,
-				g_gameMainFrameReady ? 1 : 0,
-				resMan != nullptr ? 1 : 0);
+				netLibOk ? 1 : 0,
+				resMan != nullptr ? 1 : 0,
+				coreGameInit != nullptr ? 1 : 0,
+				g_gameFrameReady ? 1 : 0);
 			g_pendingConnectHost = hostnameStr;
 			g_pendingConnectParams = connectParamsReal;
 			g_pendingConnectFromUI = fromUI;
@@ -566,43 +569,41 @@ static InitFunction initFunction([] ()
 			disconnect = false;
 		}
 
-		ep.RunFrame();
-	});
-
-	OnMainGameFrame.Connect([]()
-	{
-		if (!g_gameMainFrameReady)
+		if (!g_gameFrameReady)
 		{
-			if (!g_netLibraryReady || !netLibrary || !Instance<NetLibrary>::GetOptional() || !Instance<fx::ResourceManager>::GetOptional())
+			auto* netLibInst = Instance<NetLibrary>::GetOptional();
+			auto* resMan = Instance<fx::ResourceManager>::GetOptional();
+			auto* coreGameInit = Instance<ICoreGameInit>::GetOptional();
+			if (g_netLibraryReady && netLibrary && netLibInst && resMan && coreGameInit)
 			{
-				return;
-			}
-
-			std::string pendingHost;
-			std::string pendingParams;
-			bool pendingFromUI = false;
-			{
-				std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
-				g_gameMainFrameReady = true;
-				if (!g_pendingConnectHost.empty())
+				std::string pendingHost;
+				std::string pendingParams;
+				bool pendingFromUI = false;
 				{
-					pendingHost = std::move(g_pendingConnectHost);
-					pendingParams = std::move(g_pendingConnectParams);
-					pendingFromUI = g_pendingConnectFromUI;
-					g_pendingConnectHost.clear();
-					g_pendingConnectParams.clear();
-					g_pendingConnectFromUI = false;
+					std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
+					g_gameFrameReady = true;
+					if (!g_pendingConnectHost.empty())
+					{
+						pendingHost = std::move(g_pendingConnectHost);
+						pendingParams = std::move(g_pendingConnectParams);
+						pendingFromUI = g_pendingConnectFromUI;
+						g_pendingConnectHost.clear();
+						g_pendingConnectParams.clear();
+						g_pendingConnectFromUI = false;
+					}
+				}
+
+				trace("Game frame ready after INIT_CORE (netLib=1, resMan=1, coreGameInit=1, gameFrame=1).\n");
+
+				if (!pendingHost.empty())
+				{
+					trace("Executing queued ConnectTo(%s) on first ready OnGameFrame (netLib=1, resMan=1, coreGameInit=1, gameFrame=1).\n", pendingHost);
+					ConnectTo(pendingHost, pendingFromUI, pendingParams);
 				}
 			}
-
-			trace("Game INIT_CORE and main frame ready (NetLibrary & ResourceManager initialized).\n");
-
-			if (!pendingHost.empty())
-			{
-				trace("Executing queued ConnectTo(%s) on first ready OnMainGameFrame.\n", pendingHost);
-				ConnectTo(pendingHost, pendingFromUI, pendingParams);
-			}
 		}
+
+		ep.RunFrame();
 	});
 
 	Instance<ICoreGameInit>::Get()->OnGameRequestLoad.Connect([]()
@@ -805,7 +806,7 @@ static InitFunction initFunction([] ()
 			std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
 			g_netLibraryReady = (netLibrary != nullptr);
 		}
-		trace("NetLibrary created and handlers bound; waiting for OnMainGameFrame/INIT_CORE before executing queued connections.\n");
+		trace("NetLibrary created and handlers bound; waiting for OnGameFrame/INIT_CORE before executing queued connections.\n");
 	});
 
 	OnKillNetwork.Connect([](const char*)
