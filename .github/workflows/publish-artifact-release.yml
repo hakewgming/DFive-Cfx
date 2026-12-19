@@ -11,11 +11,6 @@ on:
         description: 'Release tag (e.g. v2026.12.19-1462ddb5f)'
         required: true
         type: string
-      target_sha:
-        description: 'Target commit SHA'
-        required: false
-        default: 'dfive-custom'
-        type: string
 
 permissions:
   contents: write
@@ -37,13 +32,16 @@ jobs:
             -D release-assets
           ls -lh release-assets
 
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "${{ inputs.tag }}" release-assets/* \
-            --repo "${{ github.repository }}" \
-            --target "${{ inputs.target_sha }}" \
-            --title "DFive-Cfx ${{ inputs.tag }}" \
-            --notes "Bản Release DFive Client từ build run #${{ inputs.run_id }} (commit \`${{ inputs.target_sha }}\`): fix hiện cửa sổ GTA V (\`getMinModeInfo\` + \`nuiInternalCallMessages\`), thay toàn bộ logo chữ A FiveM bằng logo DFive, và thiết kế lại màn hình loading 640x340 Obsidian-Amber." \
-            --latest
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: DFive-Cfx ${{ inputs.tag }}
+          body: |
+            Bản Release DFive Client mới nhất (từ build run #${{ inputs.run_id }}):
+            - Fix hiện cửa sổ GTA V ngay khi khởi động (`getMinModeInfo` + `nuiInternalCallMessages` + POSIX `citizen/ui.zip`).
+            - Bỏ hoàn toàn icon chữ A FiveM, thay logo DFive đa độ phân giải cho file `.exe`, Taskbar và UI trong game.
+            - Thiết kế lại màn hình loading (splash screen) ngang `640x340` Obsidian-Amber đồng bộ với DFive Launcher.
+          make_latest: true
+          files: |
+            release-assets/*
