@@ -735,7 +735,7 @@ struct CfxBigConsole : FiveMConsoleBase
 
 				ImGui::TableNextColumn();
 				ImGui::PushItemWidth(-8.0f);
-				ImGui::InputTextWithHint("##LogFilter", "L\xE1\xBB\x8Dc log...", FilterBuf, sizeof(FilterBuf));
+				ImGui::InputTextWithHint("##LogFilter", "L\xE1\xBB\x8D" "c log...", FilterBuf, sizeof(FilterBuf));
 				ImGui::PopItemWidth();
 
 				ImGui::TableNextColumn();

@@ -23,6 +23,7 @@
 #include <ResourceEventComponent.h>
 //New libs needed for saveSettings
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include "KnownFolders.h"
 #include <ShlObj.h>
@@ -231,6 +232,11 @@ void loadSettings() {
 
 NetLibrary* netLibrary;
 static bool g_connected;
+static std::mutex g_pendingConnectMutex;
+static bool g_netLibraryReady = false;
+static std::string g_pendingConnectHost;
+static std::string g_pendingConnectParams;
+static bool g_pendingConnectFromUI = false;
 
 static void UpdatePendingAuthPayload();
 
@@ -279,6 +285,18 @@ static void ConnectTo(const std::string& hostnameStr, bool fromUI = false, const
 			});
 			nui::PostFrameMessage("mpMenu", j.dump(-1, ' ', false, nlohmann::detail::error_handler_t::replace));
 
+			return;
+		}
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
+		if (!g_netLibraryReady || !netLibrary)
+		{
+			trace("ConnectTo(%s) called before NetLibrary was ready; queuing until NetLibrary is initialized.\n", hostnameStr);
+			g_pendingConnectHost = hostnameStr;
+			g_pendingConnectParams = connectParamsReal;
+			g_pendingConnectFromUI = fromUI;
 			return;
 		}
 	}
@@ -511,7 +529,7 @@ static void UpdatePendingAuthPayload()
 
 static void DisconnectCmd()
 {
-	if (netLibrary->GetConnectionState() != 0)
+	if (netLibrary && netLibrary->GetConnectionState() != 0)
 	{
 		OnKillNetwork("Disconnected.");
 		OnMsgConfirm();
@@ -739,6 +757,29 @@ static InitFunction initFunction([] ()
 				ep.Call("unloaded");
 			}
 		}, 5000);
+
+		std::string pendingHost;
+		std::string pendingParams;
+		bool pendingFromUI = false;
+		{
+			std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
+			g_netLibraryReady = (netLibrary != nullptr);
+			if (!g_pendingConnectHost.empty())
+			{
+				pendingHost = std::move(g_pendingConnectHost);
+				pendingParams = std::move(g_pendingConnectParams);
+				pendingFromUI = g_pendingConnectFromUI;
+				g_pendingConnectHost.clear();
+				g_pendingConnectParams.clear();
+				g_pendingConnectFromUI = false;
+			}
+		}
+
+		if (!pendingHost.empty())
+		{
+			trace("NetLibrary is now ready; executing queued ConnectTo(%s).\n", pendingHost);
+			ConnectTo(pendingHost, pendingFromUI, pendingParams);
+		}
 	});
 
 	OnKillNetwork.Connect([](const char*)
@@ -870,7 +911,7 @@ static InitFunction initFunction([] ()
 
 	ep.Bind("disconnect", []()
 	{
-		if (netLibrary->GetConnectionState() != 0)
+		if (netLibrary && netLibrary->GetConnectionState() != 0)
 		{
 			fwRefContainer<fx::ResourceManager> resman = Instance<fx::ResourceManager>::Get();
 			fwRefContainer<fx::ResourceEventManagerComponent> resevman = resman->GetComponent<fx::ResourceEventManagerComponent>();
@@ -1012,11 +1053,21 @@ static InitFunction initFunction([] ()
 		}
 		else if (!_wcsicmp(type, L"cancelDefer"))
 		{
-			if (!XBR_InterceptCancelDefer())
 			{
-				netLibrary->CancelDeferredConnection();
+				std::lock_guard<std::mutex> lock(g_pendingConnectMutex);
+				g_pendingConnectHost.clear();
+				g_pendingConnectParams.clear();
+				g_pendingConnectFromUI = false;
 			}
-			netLibrary->Disconnect();
+
+			if (netLibrary)
+			{
+				if (!XBR_InterceptCancelDefer())
+				{
+					netLibrary->CancelDeferredConnection();
+				}
+				netLibrary->Disconnect();
+			}
 
 			g_connected = false;
 		}
@@ -1037,7 +1088,10 @@ static InitFunction initFunction([] ()
 		{
 			std::string newusername = ToNarrow(arg);
 			if (!newusername.empty()) {
-				if (newusername.c_str() != netLibrary->GetPlayerName()) {
+				if (!netLibrary) {
+					SetNickname(newusername);
+					nui::PostFrameMessage("mpMenu", fmt::sprintf(R"({ "type": "setSettingsNick", "nickname": "%s" })", newusername));
+				} else if (newusername != netLibrary->GetPlayerName()) {
 					netLibrary->SetPlayerName(newusername.c_str());
 					trace(va("Changed player name to %s\n", newusername.c_str()));
 					nui::PostFrameMessage("mpMenu", fmt::sprintf(R"({ "type": "setSettingsNick", "nickname": "%s" })", newusername));
@@ -1175,7 +1229,7 @@ static InitFunction initFunction([] ()
 
 				if (!XBR_InterceptCardResponse(json))
 				{
-					if (!g_cardConnectionToken.empty())
+					if (netLibrary && !g_cardConnectionToken.empty())
 					{
 						netLibrary->SubmitCardResponse(json["data"].dump(-1, ' ', false, nlohmann::detail::error_handler_t::replace), g_cardConnectionToken);
 					}
