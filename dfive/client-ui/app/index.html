@@ -602,6 +602,84 @@
             cardActions.appendChild(cancelBtn);
             break;
           }
+          case 'connectBuildSwitchRequest': {
+            showPanel('card');
+            const d = msg.data || {};
+            const targetBuild = d.build || d.executable || '?';
+            const targetPure = typeof d.pureLevel === 'number' ? d.pureLevel : 0;
+            cardTitle.textContent = 'Chuyển phiên bản máy chủ';
+            cardBody.textContent =
+              'Máy chủ yêu cầu chạy GTA V Build ' + targetBuild +
+              (targetPure > 0 ? (' (Pure Mode ' + targetPure + ')') : '') +
+              '. DFive Client sẽ tự động chuyển phiên bản và khởi động lại ngay.';
+            cardActions.innerHTML = '';
+
+            let responded = false;
+            const sendBuildAction = (action) => {
+              if (responded) return;
+              responded = true;
+              if (autoTimer) clearTimeout(autoTimer);
+              nativeCall('submitCardResponse', JSON.stringify({ data: { action }, token: '' }));
+              if (action === 'ok') {
+                showPanel('connecting');
+                progressMsg.textContent = 'Đang chuyển sang Build ' + targetBuild + '...';
+                progressPct.textContent = '...';
+                progressFill.classList.add('indeterminate');
+              } else {
+                isConnecting = false;
+                showPanel('idle');
+              }
+            };
+
+            const autoTimer = setTimeout(() => sendBuildAction('ok'), 1200);
+
+            const okBtn = document.createElement('button');
+            okBtn.className = 'btn btn-primary';
+            okBtn.textContent = 'Đồng ý & Khởi động lại ngay';
+            okBtn.addEventListener('click', () => sendBuildAction('ok'));
+            cardActions.appendChild(okBtn);
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.textContent = 'Hủy';
+            cancelBtn.addEventListener('click', () => sendBuildAction('cancel'));
+            cardActions.appendChild(cancelBtn);
+            break;
+          }
+          case 'connectBuildSwitch': {
+            showPanel('card');
+            const d = msg.data || {};
+            cardTitle.textContent = d.title || 'Xác nhận chuyển phiên bản';
+            cardBody.textContent = d.content || 'DFive Client cần tải/cập nhật bộ đệm phiên bản mới của máy chủ.';
+            cardActions.innerHTML = '';
+
+            let responded = false;
+            const sendDialogAction = (action) => {
+              if (responded) return;
+              responded = true;
+              nativeCall('submitCardResponse', JSON.stringify({ data: { action }, token: '' }));
+              if (action === 'ok') {
+                showPanel('connecting');
+                progressMsg.textContent = 'Đang áp dụng cấu hình máy chủ...';
+              } else {
+                isConnecting = false;
+                showPanel('idle');
+              }
+            };
+
+            const okBtn = document.createElement('button');
+            okBtn.className = 'btn btn-primary';
+            okBtn.textContent = 'Đồng ý';
+            okBtn.addEventListener('click', () => sendDialogAction('ok'));
+            cardActions.appendChild(okBtn);
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.className = 'btn btn-ghost';
+            cancelBtn.textContent = 'Hủy';
+            cancelBtn.addEventListener('click', () => sendDialogAction('cancel'));
+            cardActions.appendChild(cancelBtn);
+            break;
+          }
           case 'connectFailed': {
             isConnecting = false;
             showPanel('error');
