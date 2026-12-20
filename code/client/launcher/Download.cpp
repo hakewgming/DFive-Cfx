@@ -291,7 +291,7 @@ void DL_UpdateGlobalProgress(size_t thisSize, uint64_t now = 0)
 
 	double percentage = ((double)(dls.doneTotalBytes / 1000) / (dls.totalBytes / 1000)) * 100.0;
 
-	UI_UpdateText(1, va(gettext(L"Downloaded %.2f/%.2f MB (%.0f%%, %.1f MB/s)"), (dls.doneTotalBytes / 1000) / 1000.f, ((dls.totalBytes / 1000) / 1000.f), percentage, dls.bytesPerSecond / (double)1000000));
+	UI_UpdateText(1, va(L"\u0110ang t\u1EA3i %.2f/%.2f MB (%.0f%%, %.1f MB/s)", (dls.doneTotalBytes / 1000) / 1000.f, ((dls.totalBytes / 1000) / 1000.f), percentage, dls.bytesPerSecond / (double)1000000));
 
 	UI_UpdateProgress(percentage);
 }

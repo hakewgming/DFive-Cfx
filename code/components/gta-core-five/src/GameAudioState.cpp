@@ -10,6 +10,7 @@
 #include <ICoreGameInit.h>
 
 #include <MinHook.h>
+#include <atomic>
 
 static bool* audioNotFocused;
 #ifdef GTA_FIVE
@@ -28,6 +29,8 @@ bool DLL_EXPORT ShouldMuteGameAudio()
 }
 
 bool g_audUseFrameLimiterConVar;
+static bool g_muteMenuAudioConVar = true;
+static std::atomic<bool> g_isGameLoaded{ false };
 
 namespace rage
 {
@@ -177,6 +180,7 @@ static void rage__audMixerDevice__GeneratePcm(rage::audMixerDevice* thisptr)
 {
 	int maxWavePlayers = thisptr->GetMaxWavePlayers();
 	int* refArray = thisptr->GetRefArray();
+	const bool muteMenuAudio = g_muteMenuAudioConVar && !g_isGameLoaded.load(std::memory_order_relaxed);
 	int numActivePlayers = 0;
 
 	// original size is 64, problem is that numActivePlayers can go up to the maxWavePlayers(0x300)
@@ -242,9 +246,9 @@ static void rage__audMixerDevice__GeneratePcm(rage::audMixerDevice* thisptr)
 				}
 			}
 #ifdef GTA_FIVE
-			if (wavePlayer->GetMembers<Build>().unk_8 == 0xFFFF)
+			if (muteMenuAudio || wavePlayer->GetMembers<Build>().unk_8 == 0xFFFF)
 #elif IS_RDR3
-			if (wavePlayer->GetMembers().unk_8 == 0xFFFF)
+			if (muteMenuAudio || wavePlayer->GetMembers().unk_8 == 0xFFFF)
 #endif
 			{
 				wavePlayer->SkipFrame();
@@ -461,6 +465,9 @@ static HookFunction hookFunction([]()
 
 		OnGameFrame.Connect([]()
 		{
+			auto* coreGameInit = Instance<ICoreGameInit>::GetOptional();
+			g_isGameLoaded.store(coreGameInit != nullptr && coreGameInit->GetGameLoaded(), std::memory_order_relaxed);
+
 			bool targetUseSynchronousAudio = !editorMode && useSynchronousAudio;
 
 			if (targetUseSynchronousAudio != lastUseSynchronousAudio)
@@ -486,6 +493,7 @@ static HookFunction hookFunction([]()
 	}
 
 	static ConVar<bool> audUseFrameLimiter("game_useAudioFrameLimiter", ConVar_Archive, true, &g_audUseFrameLimiterConVar);
+	static ConVar<bool> muteMenuAudio("dfive_muteMenuAudio", ConVar_Archive, true, &g_muteMenuAudioConVar);
 #if IS_RDR3
 	static ConVar<bool> uiMuteOnFocusLoss("ui_muteOnFocusLoss", ConVar_Archive, muteOnFocusLoss, &muteOnFocusLoss);
 #endif

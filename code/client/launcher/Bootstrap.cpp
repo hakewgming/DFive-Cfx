@@ -31,7 +31,7 @@ static bool Bootstrap_UpdateEXE(int exeSize, const std::string& objectHash)
 
 	UI_DoCreation(true);
 
-	UI_UpdateText(0, fmt::sprintf(gettext(L"Bootstrapping %s..."), PRODUCT_NAME).c_str());
+	UI_UpdateText(0, L"\u0110ang kh\u1EDFi t\u1EA1o h\u1EC7 th\u1ED1ng...");
 
 	if (!DL_RunLoop())
 	{

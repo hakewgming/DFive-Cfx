@@ -16,7 +16,10 @@
 // '... Application Data' string
 #define IDS_FOLDER_NAME 101
 
-// UpdaterUI backdrop PNG
+// UpdaterUI backdrop PNG (DFive transparent logo)
 #define IDM_BACKDROP 1010
+
+// UpdaterUI Los Santos sunset right-side background PNG
+#define IDM_CITY_BG 1011
 
 #endif

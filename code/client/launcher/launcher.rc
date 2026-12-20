@@ -42,8 +42,10 @@ IDI_SDK					ICON					"fivem_sdk.ico"
 #ifdef LAUNCHER_PERSONALITY_MAIN
 #if defined(GTA_FIVE) || defined(GTA_NY)
 IDM_BACKDROP			MEOW					"backdrop.png"
+IDM_CITY_BG				MEOW					"splash_city.png"
 #else
 IDM_BACKDROP			MEOW "backdrop_rdr.png"
+IDM_CITY_BG				MEOW "backdrop_rdr.png"
 #endif
 #endif
 

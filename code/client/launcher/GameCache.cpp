@@ -889,7 +889,7 @@ static bool PerformUpdate(const std::vector<GameCacheEntry>& entries)
 		
 		if (entry.IsDownloadable())
 		{
-			UI_UpdateText(0, gettext(L"Verifying game content...").c_str());
+			UI_UpdateText(0, L"\u0110ang x\u00E1c th\u1EF1c d\u1EEF li\u1EC7u game...");
 
 			fileOutdated = CheckFileOutdatedWithUI(entry.GetLocalFileName().c_str(), hashes, &fileStart, fileTotal, &outHash);
 		}
@@ -1033,7 +1033,7 @@ static bool PerformUpdate(const std::vector<GameCacheEntry>& entries)
 		return true;
 	}
 
-	UI_UpdateText(0, gettext(L"Updating game storage...").c_str());
+	UI_UpdateText(0, L"\u0110ang c\u1EADp nh\u1EADt b\u1ED9 nh\u1EDB \u0111\u1EC7m game...");
 
 	bool retval = DL_RunLoop();
 
@@ -1083,7 +1083,7 @@ static bool PerformUpdate(const std::vector<GameCacheEntry>& entries)
 						return true;
 					};
 
-					UI_UpdateText(1, va(L"Patching %s", ToWide(entry.filename)));
+					UI_UpdateText(1, va(L"\u0110ang v\u00E1 %s", ToWide(entry.filename)));
 
 					auto outSize = entry.localSize;
 

@@ -7,1490 +7,968 @@
 
 #include "StdInc.h"
 #include <CommCtrl.h>
-#include <ctime>
-#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cwctype>
+#include <memory>
+#include <string>
 
 #ifdef LAUNCHER_PERSONALITY_MAIN
 #include <shobjidl.h>
-
-#include "launcher.rc.h"
-
 #include <ShellScalingApi.h>
-
-#include <winrt/Windows.Storage.Streams.h>
-#include <winrt/Windows.UI.Xaml.Media.Imaging.h>
-#include <windows.storage.streams.h>
-#include <shcore.h>
-
-#include <DirectXMath.h>
-#include <roapi.h>
-
 #include <CfxState.h>
 #include <HostSharedData.h>
 
-#include <boost/algorithm/string.hpp>
+#include "launcher.rc.h"
 
-#include <d2d1effects.h>
-#include <d2d1_1.h>
-#pragma comment(lib, "dxguid.lib")
+namespace Gdiplus
+{
+	using std::min;
+	using std::max;
+}
+#include <objidl.h>
+#include <gdiplus.h>
 
-#include <windows.graphics.effects.h>
-#include <windows.graphics.effects.interop.h>
-
-#pragma comment(lib, "runtimeobject.lib")
-#pragma comment(lib, "delayimp.lib")
-#pragma comment(lib, "d3d11.lib")
-#pragma comment(lib, "d2d1.lib")
-#pragma comment(lib, "d3dcompiler.lib")
-#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "shcore.lib")
 
-using namespace ABI::Windows::Graphics::Effects;
-
-static class DPIScaler
+namespace
 {
-public:
-	DPIScaler()
+	constexpr int kCapsuleLogicalW = 540;
+	constexpr int kCapsuleLogicalH = 108;
+	constexpr int kShadowPadX = 24;
+	constexpr int kShadowPadTop = 16;
+	constexpr int kShadowPadBottom = 30;
+	constexpr UINT_PTR kAnimTimerId = 1;
+	constexpr UINT kAnimIntervalMs = 16; // ~60 FPS
+
+	class DPIScaler
 	{
-		// Default DPI is 96 (100%)
-		dpiX = 96;
-		dpiY = 96;
+	public:
+		DPIScaler()
+			: dpiX(96), dpiY(96)
+		{
+		}
+
+		void SetScale(UINT x, UINT y)
+		{
+			dpiX = (x > 0) ? x : 96;
+			dpiY = (y > 0) ? y : 96;
+		}
+
+		float Scale() const
+		{
+			return static_cast<float>(dpiX) / 96.0f;
+		}
+
+		int ScaleX(int x) const
+		{
+			return MulDiv(x, dpiX, 96);
+		}
+
+		int ScaleY(int y) const
+		{
+			return MulDiv(y, dpiY, 96);
+		}
+
+	private:
+		UINT dpiX;
+		UINT dpiY;
+	} g_dpi;
+
+	struct SplashState
+	{
+		HWND rootWindow = nullptr;
+		UINT taskbarMsg = 0;
+		bool canceled = false;
+		ITaskbarList3* tbList = nullptr;
+
+		ULONG_PTR gdiplusToken = 0;
+		bool gdiplusStarted = false;
+
+		HDC memDC = nullptr;
+		HBITMAP dibBitmap = nullptr;
+		HBITMAP oldBitmap = nullptr;
+		void* dibBits = nullptr;
+		int surfaceW = 0;
+		int surfaceH = 0;
+
+		std::unique_ptr<Gdiplus::Bitmap> logoBitmap;
+		std::unique_ptr<Gdiplus::Bitmap> cityBitmap;
+
+		std::wstring titleText;
+		std::wstring subtitleText;
+
+		double targetProgress = -1.0;
+		double displayedProgress = 0.0;
+		bool indeterminate = true;
+		float spinAngle = -90.0f;
+		ULONGLONG lastTickMs = 0;
+	} g_uui;
+
+	std::wstring ToLowerWide(const std::wstring& s)
+	{
+		std::wstring out = s;
+		for (auto& ch : out)
+		{
+			ch = static_cast<wchar_t>(towlower(ch));
+		}
+		return out;
 	}
 
-	void SetScale(UINT dpiX, UINT dpiY)
+	void ReplaceAllCaseInsensitive(std::wstring& text, const std::wstring& needle, const std::wstring& replacement)
 	{
-		this->dpiX = dpiX;
-		this->dpiY = dpiY;
+		if (needle.empty())
+		{
+			return;
+		}
+
+		std::wstring lowerText = ToLowerWide(text);
+		std::wstring lowerNeedle = ToLowerWide(needle);
+
+		size_t pos = 0;
+		while ((pos = lowerText.find(lowerNeedle, pos)) != std::wstring::npos)
+		{
+			text.replace(pos, needle.size(), replacement);
+			lowerText.replace(pos, lowerNeedle.size(), ToLowerWide(replacement));
+			pos += replacement.size();
+		}
 	}
 
-	int ScaleX(int x)
+	// Localize bootstrapper / Rockstar / Cfx status strings to natural Vietnamese (UTF-16 \uXXXX escapes)
+	std::wstring LocalizeStatusText(const wchar_t* rawText)
 	{
-		return MulDiv(x, dpiX, 96);
+		if (!rawText || !rawText[0])
+		{
+			return L"";
+		}
+
+		std::wstring s(rawText);
+		while (!s.empty() && (s.back() == L' ' || s.back() == L'\r' || s.back() == L'\n'))
+		{
+			s.pop_back();
+		}
+
+		if (s.empty())
+		{
+			return L"";
+		}
+
+		const std::wstring low = ToLowerWide(s);
+
+		if (low.find(L"waiting on the rockstar games launcher") != std::wstring::npos ||
+			low.find(L"waiting for rockstar games launcher") != std::wstring::npos ||
+			low.find(L"rockstar games launcher") != std::wstring::npos)
+		{
+			return L"\u0110ang ch\u1EDD Rockstar Games Launcher...";
+		}
+
+		if (low.find(L"connecting to rockstar") != std::wstring::npos ||
+			low.find(L"rockstar games services") != std::wstring::npos)
+		{
+			return L"\u0110ang k\u1EBFt n\u1ED1i t\u1EDBi Rockstar Games Services...";
+		}
+
+		if (low.find(L"signing in") != std::wstring::npos)
+		{
+			return L"\u0110ang \u0111\u0103ng nh\u1EADp Social Club...";
+		}
+
+		if (low.find(L"starting ") == 0 || low == L"starting" || low == L"starting...")
+		{
+			return L"\u0110ang kh\u1EDFi \u0111\u1ED9ng Dual Fate...";
+		}
+
+		if (low.find(L"checking for updates") != std::wstring::npos ||
+			low.find(L"verifying content") != std::wstring::npos)
+		{
+			return L"\u0110ang ki\u1EC3m tra b\u1EA3n c\u1EADp nh\u1EADt...";
+		}
+
+		if (low.find(L"verifying game content") != std::wstring::npos)
+		{
+			return L"\u0110ang x\u00E1c th\u1EF1c d\u1EEF li\u1EC7u game...";
+		}
+
+		if (low.find(L"updating game storage") != std::wstring::npos)
+		{
+			return L"\u0110ang c\u1EADp nh\u1EADt b\u1ED9 nh\u1EDB \u0111\u1EC7m game...";
+		}
+
+		if (low.find(L"updating ") == 0 || low == L"updating..." || low == L"updating" ||
+			low == L"downloading..." || low == L"downloading")
+		{
+			return L"\u0110ang t\u1EA3i b\u1EA3n c\u1EADp nh\u1EADt...";
+		}
+
+		if (low.find(L"downloaded ") == 0)
+		{
+			return L"\u0110ang t\u1EA3i " + s.substr(11);
+		}
+
+		if (low.find(L"downloading ") == 0)
+		{
+			return L"\u0110ang t\u1EA3i " + s.substr(12);
+		}
+
+		if (low.find(L"extracting ") == 0)
+		{
+			if (low.find(L"(scanning)") != std::wstring::npos)
+			{
+				return L"\u0110ang qu\u00E9t d\u1EEF li\u1EC7u c\u00E0i \u0111\u1EB7t...";
+			}
+			return L"\u0110ang gi\u1EA3i n\u00E9n " + s.substr(11);
+		}
+
+		if (low == L"extracting..." || low == L"installing..." || low.find(L"installing ") == 0)
+		{
+			return L"\u0110ang c\u00E0i \u0111\u1EB7t d\u1EEF li\u1EC7u...";
+		}
+
+		if (low.find(L"patching ") == 0)
+		{
+			return L"\u0110ang v\u00E1 " + s.substr(9);
+		}
+
+		if (low.find(L"checking ") == 0)
+		{
+			return L"\u0110ang ki\u1EC3m tra " + s.substr(9);
+		}
+
+		if (low.find(L"bootstrapping") != std::wstring::npos ||
+			low.find(L"initializing") != std::wstring::npos)
+		{
+			return L"\u0110ang kh\u1EDFi t\u1EA1o h\u1EC7 th\u1ED1ng...";
+		}
+
+		if (low.find(L"transitioning to another build") != std::wstring::npos)
+		{
+			return L"\u0110ang chuy\u1EC3n phi\u00EAn b\u1EA3n game...";
+		}
+
+		if (low == L"dual fate roleplay" || low == L"dfive client")
+		{
+			return L"\u0110ang kh\u1EDFi t\u1EA1o h\u1EC7 th\u1ED1ng...";
+		}
+
+		// Strip any residual FiveM / Client naming
+		ReplaceAllCaseInsensitive(s, L"DFive Client", L"Dual Fate");
+		ReplaceAllCaseInsensitive(s, L"FiveM", L"Dual Fate");
+		return s;
 	}
 
-	int ScaleY(int y)
+	std::unique_ptr<Gdiplus::Bitmap> LoadEmbeddedPngBitmap(UINT resourceId)
 	{
-		return MulDiv(y, dpiY, 96);
+		HMODULE hMod = GetModuleHandleW(nullptr);
+		HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(resourceId), L"MEOW");
+		if (!hRes)
+		{
+			return nullptr;
+		}
+
+		HGLOBAL hData = LoadResource(hMod, hRes);
+		if (!hData)
+		{
+			return nullptr;
+		}
+
+		DWORD dataSize = SizeofResource(hMod, hRes);
+		void* pData = LockResource(hData);
+		if (!pData || dataSize == 0)
+		{
+			return nullptr;
+		}
+
+		HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, dataSize);
+		if (!hMem)
+		{
+			return nullptr;
+		}
+
+		void* pMem = GlobalLock(hMem);
+		if (!pMem)
+		{
+			GlobalFree(hMem);
+			return nullptr;
+		}
+
+		memcpy(pMem, pData, dataSize);
+		GlobalUnlock(hMem);
+
+		IStream* pStream = nullptr;
+		if (FAILED(CreateStreamOnHGlobal(hMem, TRUE, &pStream)))
+		{
+			GlobalFree(hMem);
+			return nullptr;
+		}
+
+		std::unique_ptr<Gdiplus::Bitmap> decoded(Gdiplus::Bitmap::FromStream(pStream));
+		std::unique_ptr<Gdiplus::Bitmap> independent;
+
+		if (decoded && decoded->GetLastStatus() == Gdiplus::Ok && decoded->GetWidth() > 0 && decoded->GetHeight() > 0)
+		{
+			UINT w = decoded->GetWidth();
+			UINT h = decoded->GetHeight();
+			independent = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppPARGB);
+			if (independent && independent->GetLastStatus() == Gdiplus::Ok)
+			{
+				Gdiplus::Graphics copyGfx(independent.get());
+				copyGfx.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+				copyGfx.DrawImage(decoded.get(), 0, 0, static_cast<INT>(w), static_cast<INT>(h));
+			}
+			else
+			{
+				independent.reset();
+			}
+		}
+
+		decoded.reset();
+		pStream->Release();
+		return independent;
 	}
 
-private:
-	UINT dpiX, dpiY;
-} g_dpi;
+	void BuildCapsulePath(Gdiplus::GraphicsPath& path, float x, float y, float w, float h)
+	{
+		float d = (h < w) ? h : w;
+		path.Reset();
+		path.AddArc(x, y, d, d, 90.0f, 180.0f);
+		path.AddArc(x + w - d, y, d, d, 270.0f, 180.0f);
+		path.CloseFigure();
+	}
 
-using namespace winrt::Windows::UI;
-using namespace winrt::Windows::UI::Composition;
-using namespace winrt::Windows::UI::Xaml::Hosting;
-using namespace winrt::Windows::Foundation::Numerics;
+	void ReleaseSurface()
+	{
+		if (g_uui.memDC)
+		{
+			if (g_uui.oldBitmap)
+			{
+				SelectObject(g_uui.memDC, g_uui.oldBitmap);
+				g_uui.oldBitmap = nullptr;
+			}
+			DeleteDC(g_uui.memDC);
+			g_uui.memDC = nullptr;
+		}
 
-struct TenUI
-{
-	DesktopWindowXamlSource uiSource{ nullptr };
+		if (g_uui.dibBitmap)
+		{
+			DeleteObject(g_uui.dibBitmap);
+			g_uui.dibBitmap = nullptr;
+		}
 
-	winrt::Windows::UI::Xaml::Controls::TextBlock topStatic{ nullptr };
-	winrt::Windows::UI::Xaml::Controls::TextBlock bottomStatic{ nullptr };
-	winrt::Windows::UI::Xaml::Controls::ProgressBar progressBar{ nullptr };
-};
+		g_uui.dibBits = nullptr;
+		g_uui.surfaceW = 0;
+		g_uui.surfaceH = 0;
+	}
 
-//static thread_local struct  
-static struct
-{
-	HWND rootWindow;
-	HWND topStatic;
-	HWND bottomStatic;
-	HWND progressBar;
-	HWND cancelButton;
+	bool EnsureSurface(int width, int height)
+	{
+		if (g_uui.memDC && g_uui.dibBitmap && g_uui.surfaceW == width && g_uui.surfaceH == height)
+		{
+			return true;
+		}
 
-	HWND tenWindow;
+		ReleaseSurface();
 
-	UINT taskbarMsg;
+		HDC screenDC = GetDC(nullptr);
+		g_uui.memDC = CreateCompatibleDC(screenDC);
+		ReleaseDC(nullptr, screenDC);
+		if (!g_uui.memDC)
+		{
+			return false;
+		}
 
-	bool tenMode;
-	bool canceled;
+		BITMAPINFO bmi = {};
+		bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		bmi.bmiHeader.biWidth = width;
+		bmi.bmiHeader.biHeight = -height; // top-down DIB
+		bmi.bmiHeader.biPlanes = 1;
+		bmi.bmiHeader.biBitCount = 32;
+		bmi.bmiHeader.biCompression = BI_RGB;
 
-	std::unique_ptr<TenUI> ten;
+		g_uui.dibBitmap = CreateDIBSection(g_uui.memDC, &bmi, DIB_RGB_COLORS, &g_uui.dibBits, nullptr, 0);
+		if (!g_uui.dibBitmap || !g_uui.dibBits)
+		{
+			ReleaseSurface();
+			return false;
+		}
 
-	ITaskbarList3* tbList;
+		g_uui.oldBitmap = static_cast<HBITMAP>(SelectObject(g_uui.memDC, g_uui.dibBitmap));
+		g_uui.surfaceW = width;
+		g_uui.surfaceH = height;
+		return true;
+	}
 
-	wchar_t topText[512];
-	wchar_t bottomText[512];
-} g_uui;
+	std::wstring GetActiveStatusLine()
+	{
+		if (!g_uui.subtitleText.empty())
+		{
+			return g_uui.subtitleText;
+		}
+		if (!g_uui.titleText.empty())
+		{
+			return g_uui.titleText;
+		}
+		return L"\u0110ang kh\u1EDFi \u0111\u1ED9ng Dual Fate...";
+	}
+
+	void RenderCapsuleFrame()
+	{
+		if (!g_uui.rootWindow || !g_uui.gdiplusStarted)
+		{
+			return;
+		}
+
+		const float s = g_dpi.Scale();
+		const int capW = g_dpi.ScaleX(kCapsuleLogicalW);
+		const int capH = g_dpi.ScaleY(kCapsuleLogicalH);
+		const int padX = g_dpi.ScaleX(kShadowPadX);
+		const int padTop = g_dpi.ScaleY(kShadowPadTop);
+		const int padBottom = g_dpi.ScaleY(kShadowPadBottom);
+		const int surfW = capW + padX * 2;
+		const int surfH = capH + padTop + padBottom;
+
+		if (!EnsureSurface(surfW, surfH))
+		{
+			return;
+		}
+
+		// Clear premultiplied ARGB buffer to 100% transparent
+		memset(g_uui.dibBits, 0, static_cast<size_t>(surfW) * static_cast<size_t>(surfH) * 4);
+
+		Gdiplus::Bitmap surfaceBmp(
+			surfW,
+			surfH,
+			surfW * 4,
+			PixelFormat32bppPARGB,
+			static_cast<BYTE*>(g_uui.dibBits));
+
+		Gdiplus::Graphics g(&surfaceBmp);
+		g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+		g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+		g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+		g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+
+		const float cx = static_cast<float>(padX);
+		const float cy = static_cast<float>(padTop);
+		const float cw = static_cast<float>(capW);
+		const float ch = static_cast<float>(capH);
+
+		// 1. Soft bottom drop shadow (layered translucent capsules)
+		struct ShadowLayer
+		{
+			float dy;
+			float inflate;
+			BYTE alpha;
+		};
+		const ShadowLayer shadows[] = {
+			{ 13.0f, 8.0f, 10 },
+			{ 10.0f, 5.5f, 15 },
+			{ 7.5f,  3.5f, 22 },
+			{ 5.0f,  1.8f, 30 },
+			{ 2.5f,  0.5f, 36 },
+		};
+		for (const auto& sh : shadows)
+		{
+			Gdiplus::GraphicsPath sp;
+			BuildCapsulePath(
+				sp,
+				cx - sh.inflate * s,
+				cy + sh.dy * s - sh.inflate * 0.35f * s,
+				cw + sh.inflate * 2.0f * s,
+				ch + sh.inflate * 0.75f * s);
+			Gdiplus::SolidBrush sb(Gdiplus::Color(sh.alpha, 2, 4, 10));
+			g.FillPath(&sb, &sp);
+		}
+
+		// 2. Capsule clipping region
+		Gdiplus::GraphicsPath capsulePath;
+		BuildCapsulePath(capsulePath, cx, cy, cw, ch);
+
+		Gdiplus::GraphicsState clipState = g.Save();
+		g.SetClip(&capsulePath, Gdiplus::CombineModeReplace);
+
+		// Base frosted dark glass fill: rgba(14, 18, 26, 0.86) -> alpha 220
+		{
+			Gdiplus::SolidBrush baseBrush(Gdiplus::Color(220, 14, 18, 26));
+			g.FillRectangle(&baseBrush, cx, cy, cw, ch);
+		}
+
+		// Right-side Los Santos sunset artwork (~46% width)
+		if (g_uui.cityBitmap)
+		{
+			const float imgAreaX = cx + cw * 0.50f;
+			const float imgAreaW = cw * 0.50f;
+			const float imgAreaH = ch;
+
+			const float srcW = static_cast<float>(g_uui.cityBitmap->GetWidth());
+			const float srcH = static_cast<float>(g_uui.cityBitmap->GetHeight());
+			const float dstRatio = imgAreaW / imgAreaH;
+			const float srcRatio = srcW / srcH;
+
+			float cropX = 0.0f, cropY = 0.0f, cropW = srcW, cropH = srcH;
+			if (srcRatio > dstRatio)
+			{
+				cropW = srcH * dstRatio;
+				cropX = (srcW - cropW) * 0.5f;
+			}
+			else
+			{
+				cropH = srcW / dstRatio;
+				cropY = (srcH - cropH) * 0.5f;
+			}
+
+			g.DrawImage(
+				g_uui.cityBitmap.get(),
+				Gdiplus::RectF(imgAreaX, cy, imgAreaW, imgAreaH),
+				cropX, cropY, cropW, cropH,
+				Gdiplus::UnitPixel);
+		}
+
+		// Feathered Diagonal Gradient Blend (~20 deg) from solid dark glass (52%) -> transparent (74%)
+		{
+			Gdiplus::PointF gradStart(cx + cw * 0.50f, cy + ch * 0.14f);
+			Gdiplus::PointF gradEnd(cx + cw * 0.76f, cy + ch * 0.55f);
+
+			Gdiplus::LinearGradientBrush diagBrush(
+				gradStart,
+				gradEnd,
+				Gdiplus::Color(255, 14, 18, 26),
+				Gdiplus::Color(0, 14, 18, 26));
+			diagBrush.SetWrapMode(Gdiplus::WrapModeTileFlipX);
+
+			Gdiplus::Color diagColors[4] = {
+				Gdiplus::Color(255, 14, 18, 26),
+				Gdiplus::Color(248, 14, 18, 26),
+				Gdiplus::Color(125, 14, 18, 26),
+				Gdiplus::Color(0, 14, 18, 26)
+			};
+			Gdiplus::REAL diagPos[4] = { 0.0f, 0.25f, 0.62f, 1.0f };
+			diagBrush.SetInterpolationColors(diagColors, diagPos, 4);
+
+			// Solid fill to the left of the blend to keep left glass uniform
+			Gdiplus::SolidBrush leftFadeSeal(Gdiplus::Color(220, 14, 18, 26));
+			g.FillRectangle(&leftFadeSeal, cx, cy, cw * 0.51f, ch);
+
+			// Diagonal feathered transition over right side
+			g.FillRectangle(&diagBrush, cx + cw * 0.48f, cy, cw * 0.52f, ch);
+		}
+
+		// Soft right-edge dark vignette (transparent -> rgba(10, 14, 22, 0.80)) for crisp % contrast
+		{
+			Gdiplus::LinearGradientBrush rightVig(
+				Gdiplus::PointF(cx + cw * 0.73f, cy),
+				Gdiplus::PointF(cx + cw, cy),
+				Gdiplus::Color(0, 10, 14, 22),
+				Gdiplus::Color(204, 10, 14, 22));
+			g.FillRectangle(&rightVig, cx + cw * 0.73f, cy, cw * 0.27f, ch);
+		}
+
+		// Subtle top frosted glass sheen
+		{
+			Gdiplus::LinearGradientBrush sheen(
+				Gdiplus::PointF(cx, cy),
+				Gdiplus::PointF(cx, cy + ch * 0.48f),
+				Gdiplus::Color(18, 255, 255, 255),
+				Gdiplus::Color(0, 255, 255, 255));
+			g.FillRectangle(&sheen, cx, cy, cw, ch * 0.48f);
+		}
+
+		g.Restore(clipState);
+
+		// 3. Outer ultra-thin hairline border: 1px rgba(255, 255, 255, 0.16)
+		{
+			Gdiplus::GraphicsPath borderPath;
+			BuildCapsulePath(borderPath, cx + 0.5f * s, cy + 0.5f * s, cw - 1.0f * s, ch - 1.0f * s);
+			Gdiplus::Pen borderPen(Gdiplus::Color(41, 255, 255, 255), 1.0f * s);
+			g.DrawPath(&borderPen, &borderPath);
+		}
+
+		// 4. Left: Circular Progress Ring (64px diameter, 4px stroke, LineCapRound) + DFive Logo
+		{
+			const float ringDia = 64.0f * s;
+			const float ringX = cx + 24.0f * s;
+			const float ringY = cy + (ch - ringDia) * 0.5f;
+			const Gdiplus::RectF ringRect(ringX, ringY, ringDia, ringDia);
+
+			// Subtle inner glass disc behind logo
+			Gdiplus::SolidBrush innerDisc(Gdiplus::Color(90, 8, 11, 18));
+			g.FillEllipse(&innerDisc, ringRect);
+
+			// Track ring: rgba(255, 255, 255, 0.10)
+			Gdiplus::Pen trackPen(Gdiplus::Color(26, 255, 255, 255), 4.0f * s);
+			g.DrawEllipse(&trackPen, ringRect);
+
+			// Active progress arc (determinate or smooth 30% spinning indeterminate)
+			float startAngle = -90.0f;
+			float sweepAngle = 108.0f;
+			if (!g_uui.indeterminate)
+			{
+				double clamped = (g_uui.displayedProgress < 0.0) ? 0.0 : ((g_uui.displayedProgress > 100.0) ? 100.0 : g_uui.displayedProgress);
+				startAngle = -90.0f;
+				sweepAngle = static_cast<float>(clamped * 3.6);
+				if (sweepAngle < 4.0f)
+				{
+					sweepAngle = 4.0f;
+				}
+			}
+			else
+			{
+				startAngle = g_uui.spinAngle;
+				sweepAngle = 108.0f; // 30% of 360 deg
+			}
+
+			// Soft outer orange glow around active arc
+			Gdiplus::Pen glowOuter(Gdiplus::Color(30, 255, 112, 0), 10.0f * s);
+			glowOuter.SetStartCap(Gdiplus::LineCapRound);
+			glowOuter.SetEndCap(Gdiplus::LineCapRound);
+			g.DrawArc(&glowOuter, ringRect, startAngle, sweepAngle);
+
+			Gdiplus::Pen glowInner(Gdiplus::Color(70, 255, 152, 48), 6.5f * s);
+			glowInner.SetStartCap(Gdiplus::LineCapRound);
+			glowInner.SetEndCap(Gdiplus::LineCapRound);
+			g.DrawArc(&glowInner, ringRect, startAngle, sweepAngle);
+
+			// Crisp gradient orange arc (#FF6A00 -> #FFB84D)
+			Gdiplus::LinearGradientBrush arcGrad(
+				Gdiplus::PointF(ringX, ringY),
+				Gdiplus::PointF(ringX + ringDia, ringY + ringDia),
+				Gdiplus::Color(255, 255, 106, 0),
+				Gdiplus::Color(255, 255, 184, 77));
+			Gdiplus::Pen arcPen(&arcGrad, 4.0f * s);
+			arcPen.SetStartCap(Gdiplus::LineCapRound);
+			arcPen.SetEndCap(Gdiplus::LineCapRound);
+			g.DrawArc(&arcPen, ringRect, startAngle, sweepAngle);
+
+			// Centered transparent DFive logo inside the ring
+			if (g_uui.logoBitmap)
+			{
+				const float logoSize = 38.0f * s;
+				const float logoX = ringX + (ringDia - logoSize) * 0.5f;
+				const float logoY = ringY + (ringDia - logoSize) * 0.5f;
+				g.DrawImage(g_uui.logoBitmap.get(), logoX, logoY, logoSize, logoSize);
+			}
+		}
+
+		// 5. Center: "DUAL FATE" + "• GUARD" green pill + Vietnamese status text
+		{
+			const float textLeft = cx + 104.0f * s;
+			const float textMaxW = 318.0f * s;
+
+			Gdiplus::FontFamily segoe(L"Segoe UI");
+			Gdiplus::Font titleFont(&segoe, 15.5f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+			Gdiplus::Font pillFont(&segoe, 9.5f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+			Gdiplus::Font statusFont(&segoe, 13.0f * s, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+
+			const wchar_t* brandTitle = L"DUAL FATE";
+			Gdiplus::RectF titleBounds;
+			Gdiplus::StringFormat tightFmt(Gdiplus::StringFormat::GenericTypographic());
+			tightFmt.SetFormatFlags(Gdiplus::StringFormatFlagsMeasureTrailingSpaces | Gdiplus::StringFormatFlagsNoWrap);
+			g.MeasureString(brandTitle, -1, &titleFont, Gdiplus::PointF(textLeft, cy + 28.0f * s), &tightFmt, &titleBounds);
+
+			// Draw "DUAL FATE"
+			Gdiplus::SolidBrush titleBrush(Gdiplus::Color(250, 248, 250, 252));
+			g.DrawString(brandTitle, -1, &titleFont, Gdiplus::PointF(textLeft, cy + 28.0f * s), &tightFmt, &titleBrush);
+
+			// Draw "• GUARD" compact translucent green pill right next to title
+			const float pillX = textLeft + titleBounds.Width + 10.0f * s;
+			const float pillH = 20.0f * s;
+			const float pillW = 66.0f * s;
+			const float pillY = cy + 27.5f * s + (titleBounds.Height - pillH) * 0.5f;
+
+			Gdiplus::GraphicsPath pillPath;
+			BuildCapsulePath(pillPath, pillX, pillY, pillW, pillH);
+
+			Gdiplus::SolidBrush pillFill(Gdiplus::Color(42, 34, 197, 94));
+			g.FillPath(&pillFill, &pillPath);
+
+			Gdiplus::Pen pillBorder(Gdiplus::Color(108, 74, 222, 128), 1.0f * s);
+			g.DrawPath(&pillBorder, &pillPath);
+
+			// Green status dot inside pill
+			const float dotD = 5.5f * s;
+			Gdiplus::SolidBrush dotBrush(Gdiplus::Color(255, 74, 222, 128));
+			g.FillEllipse(&dotBrush, pillX + 9.0f * s, pillY + (pillH - dotD) * 0.5f, dotD, dotD);
+
+			// "GUARD" label
+			Gdiplus::SolidBrush guardBrush(Gdiplus::Color(245, 134, 239, 172));
+			Gdiplus::StringFormat pillStrFmt(Gdiplus::StringFormat::GenericTypographic());
+			pillStrFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+			pillStrFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+			g.DrawString(
+				L"GUARD",
+				-1,
+				&pillFont,
+				Gdiplus::RectF(pillX + 18.0f * s, pillY, pillW - 20.0f * s, pillH),
+				&pillStrFmt,
+				&guardBrush);
+
+			// Bottom row: Vietnamese status line (#CBD5E1) with ellipsis clipping
+			const std::wstring statusLine = GetActiveStatusLine();
+			Gdiplus::SolidBrush statusBrush(Gdiplus::Color(235, 203, 213, 225));
+			Gdiplus::StringFormat statusFmt;
+			statusFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+			statusFmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+			statusFmt.SetAlignment(Gdiplus::StringAlignmentNear);
+			statusFmt.SetLineAlignment(Gdiplus::StringAlignmentNear);
+
+			g.DrawString(
+				statusLine.c_str(),
+				-1,
+				&statusFont,
+				Gdiplus::RectF(textLeft, cy + 56.0f * s, textMaxW, 24.0f * s),
+				&statusFmt,
+				&statusBrush);
+		}
+
+		// 6. Right: Warm Orange Percentage (#FF9E44)
+		if (!g_uui.indeterminate)
+		{
+			int pctInt = static_cast<int>(std::lround(g_uui.displayedProgress));
+			if (pctInt < 0) pctInt = 0;
+			if (pctInt > 100) pctInt = 100;
+
+			wchar_t pctBuf[16] = {};
+			swprintf_s(pctBuf, L"%d%%", pctInt);
+
+			Gdiplus::FontFamily segoe(L"Segoe UI");
+			Gdiplus::Font pctFont(&segoe, 21.0f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+
+			Gdiplus::StringFormat pctFmt;
+			pctFmt.SetAlignment(Gdiplus::StringAlignmentFar);
+			pctFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+			pctFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+			Gdiplus::RectF pctRect(cx + cw - 108.0f * s, cy, 82.0f * s, ch);
+
+			// Subtle dark drop shadow behind percentage text for readability on bright sunset
+			Gdiplus::SolidBrush pctShadow(Gdiplus::Color(150, 0, 0, 0));
+			Gdiplus::RectF shadowRect = pctRect;
+			shadowRect.Offset(0.0f, 1.5f * s);
+			g.DrawString(pctBuf, -1, &pctFont, shadowRect, &pctFmt, &pctShadow);
+
+			// Warm orange #FF9E44
+			Gdiplus::SolidBrush pctBrush(Gdiplus::Color(255, 255, 158, 68));
+			g.DrawString(pctBuf, -1, &pctFont, pctRect, &pctFmt, &pctBrush);
+		}
+
+		// Present premultiplied alpha frame via UpdateLayeredWindow
+		POINT ptSrc = { 0, 0 };
+		SIZE wndSize = { surfW, surfH };
+		BLENDFUNCTION blend = {};
+		blend.BlendOp = AC_SRC_OVER;
+		blend.BlendFlags = 0;
+		blend.SourceConstantAlpha = 255;
+		blend.AlphaFormat = AC_SRC_ALPHA;
+
+		HDC screenDC = GetDC(nullptr);
+		UpdateLayeredWindow(
+			g_uui.rootWindow,
+			screenDC,
+			nullptr,
+			&wndSize,
+			g_uui.memDC,
+			&ptSrc,
+			0,
+			&blend,
+			ULW_ALPHA);
+		ReleaseDC(nullptr, screenDC);
+	}
+
+	LRESULT CALLBACK UI_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+	{
+		switch (uMsg)
+		{
+			case WM_TIMER:
+				if (wParam == kAnimTimerId)
+				{
+					ULONGLONG now = GetTickCount64();
+					float dt = (g_uui.lastTickMs > 0) ? static_cast<float>(now - g_uui.lastTickMs) / 1000.0f : 0.016f;
+					if (dt > 0.1f) dt = 0.1f;
+					g_uui.lastTickMs = now;
+
+					if (g_uui.indeterminate)
+					{
+						g_uui.spinAngle += 250.0f * dt;
+						if (g_uui.spinAngle >= 360.0f)
+						{
+							g_uui.spinAngle -= 360.0f;
+						}
+					}
+					else
+					{
+						// Smoothly ease displayedProgress towards targetProgress
+						double diff = g_uui.targetProgress - g_uui.displayedProgress;
+						if (std::fabs(diff) < 0.15)
+						{
+							g_uui.displayedProgress = g_uui.targetProgress;
+						}
+						else
+						{
+							g_uui.displayedProgress += diff * std::min(1.0, static_cast<double>(dt) * 12.0);
+						}
+					}
+
+					RenderCapsuleFrame();
+					return 0;
+				}
+				break;
+
+			case WM_CLOSE:
+				g_uui.canceled = true;
+				return 0;
+
+			default:
+				if (g_uui.taskbarMsg != 0 && uMsg == g_uui.taskbarMsg)
+				{
+					if (g_uui.tbList)
+					{
+						g_uui.tbList->SetProgressState(hWnd, TBPF_INDETERMINATE);
+					}
+				}
+				break;
+		}
+
+		return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+	}
+
+	void UI_RegisterClass()
+	{
+		static bool registered = false;
+		if (registered)
+		{
+			return;
+		}
+
+		WNDCLASSEXW wndClass = {};
+		wndClass.cbSize = sizeof(wndClass);
+		wndClass.style = CS_HREDRAW | CS_VREDRAW;
+		wndClass.lpfnWndProc = UI_WndProc;
+		wndClass.hInstance = GetModuleHandleW(nullptr);
+		wndClass.hIcon = LoadIconW(wndClass.hInstance, MAKEINTRESOURCEW(IDI_ICON1));
+		wndClass.hIconSm = LoadIconW(wndClass.hInstance, MAKEINTRESOURCEW(IDI_ICON1));
+		wndClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+		wndClass.lpszClassName = L"DFiveCapsuleSplash";
+
+		if (RegisterClassExW(&wndClass))
+		{
+			registered = true;
+		}
+	}
+}
 
 HWND UI_GetWindowHandle()
 {
 	return g_uui.rootWindow;
 }
 
-HFONT UI_CreateScaledFont(int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight, DWORD bItalic,
-	DWORD bUnderline, DWORD bStrikeOut, DWORD iCharSet, DWORD iOutPrecision, DWORD iClipPrecision,
-	DWORD iQuality, DWORD iPitchAndFamily, LPCWSTR pszFaceName)
-{
-	LOGFONT logFont;
-	
-	memset(&logFont, 0, sizeof(LOGFONT));
-	logFont.lfHeight = g_dpi.ScaleY(cHeight);
-	logFont.lfWidth = cWidth;
-	logFont.lfEscapement = cEscapement;
-	logFont.lfOrientation = cOrientation;
-	logFont.lfWeight = cWeight;
-	logFont.lfItalic = bItalic;
-	logFont.lfUnderline = bUnderline;
-	logFont.lfStrikeOut = bStrikeOut;
-	logFont.lfCharSet = iCharSet;
-	logFont.lfOutPrecision = 8;
-	logFont.lfClipPrecision = iClipPrecision;
-	logFont.lfQuality = iQuality;
-	logFont.lfPitchAndFamily = iPitchAndFamily;
-	wcscpy_s(logFont.lfFaceName, pszFaceName);
-	return CreateFontIndirect(&logFont);
-}
-
-auto theme_Bg = 0x080A0F;
-auto theme_TitleFg = 0xF8FAFC;
-auto theme_SubtitleFg = 0x94A3B8;
-auto theme_ProgressBg = 0x1E2533;
-#if defined(GTA_FIVE)
-auto theme_ProgressFg = 0xFF7A18;
-#else
-auto theme_ProgressFg = 0xD80D0D;
-#endif
-
-static std::wstring g_mainXaml = fmt::format(
-LR"(
-<Grid
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-	xmlns:local="using:CitiLaunch"
-    mc:Ignorable="d">
-
-    <Border Width="640" Height="340" CornerRadius="16" BorderBrush="#28FFFFFF" BorderThickness="1">
-        <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#07090E" Offset="0.0" />
-                <GradientStop Color="#0E121D" Offset="0.52" />
-                <GradientStop Color="#2B1508" Offset="1.0" />
-            </LinearGradientBrush>
-        </Border.Background>
-
-        <Grid>
-            <Grid x:Name="BackdropGrid" />
-            <SwapChainPanel x:Name="Overlay" Visibility="Collapsed" />
-
-            <!-- Top accent glow line -->
-            <Border Height="3" VerticalAlignment="Top" HorizontalAlignment="Stretch">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#FF7A18" Offset="0.0" />
-                        <GradientStop Color="#FFB347" Offset="0.45" />
-                        <GradientStop Color="#00FF7A18" Offset="1.0" />
-                    </LinearGradientBrush>
-                </Border.Background>
-            </Border>
-
-            <!-- Hero Brand Row: User DFive Logo + Brand Identity -->
-            <Grid VerticalAlignment="Top" Margin="36,34,36,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Width="148" Height="148" CornerRadius="28" BorderBrush="#55FF9A3C" BorderThickness="1.5" Background="#16000000">
-                    <Image x:Name="LogoImage" Width="142" Height="142" Stretch="UniformToFill" />
-                </Border>
-
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="28,0,0,0">
-                    <Border HorizontalAlignment="Left" Padding="10,4,10,4" CornerRadius="10" Background="#24FF7A18" BorderBrush="#55FF7A18" BorderThickness="1">
-                        <TextBlock Text="DUAL FATE ROLEPLAY" FontSize="10" FontWeight="Bold" Foreground="#FFB347" CharacterSpacing="120" />
-                    </Border>
-                    <TextBlock Text="DFIVE CLIENT" FontSize="30" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,10,0,0" CharacterSpacing="40" />
-                    <TextBlock Text="DFive Guard Active  •  play.aststudio.online" FontSize="12" Foreground="#94A3B8" Margin="0,6,0,0" />
-                </StackPanel>
-            </Grid>
-
-            <!-- Bottom Glass Progress Dock -->
-            <Border VerticalAlignment="Bottom" Margin="28,0,28,24" Padding="18,14,18,14" CornerRadius="12" Background="#B8090C13" BorderBrush="#22FFFFFF" BorderThickness="1">
-                <StackPanel Orientation="Vertical">
-                    <TextBlock x:Name="static2" Text=" " TextAlignment="Left" Foreground="#{:06x}" FontSize="12.5" FontWeight="SemiBold" />
-                    <Grid Margin="0,9,0,7">
-                        <ProgressBar x:Name="progressBar" Foreground="#{:06x}" Background="#{:06x}" HorizontalAlignment="Stretch" MinHeight="7" CornerRadius="3.5" />
-                    </Grid>
-                    <TextBlock x:Name="static1" Text=" " TextAlignment="Left" Foreground="#{:06x}" FontSize="10.5" FontWeight="Normal" />
-                </StackPanel>
-            </Border>
-        </Grid>
-    </Border>
-</Grid>
-)",
-theme_TitleFg,
-theme_ProgressFg,
-theme_ProgressBg,
-theme_SubtitleFg
-);
-
-#include <wrl.h>
-#include <d3d11.h>
-#include <dxgi1_4.h>
-
-#include <windows.ui.xaml.media.dxinterop.h>
-
-using Microsoft::WRL::ComPtr;
-
-const BYTE g_PixyShader[] =
-{
-     68,  88,  66,  67, 115,  61, 
-    165, 134, 202, 176,  67, 148, 
-    204, 160, 214, 207, 231, 188, 
-    224, 101,   1,   0,   0,   0, 
-     48,  10,   0,   0,   5,   0, 
-      0,   0,  52,   0,   0,   0, 
-     36,   1,   0,   0, 124,   1, 
-      0,   0, 176,   1,   0,   0, 
-    180,   9,   0,   0,  82,  68, 
-     69,  70, 232,   0,   0,   0, 
-      1,   0,   0,   0,  68,   0, 
-      0,   0,   1,   0,   0,   0, 
-     28,   0,   0,   0,   0,   4, 
-    255, 255,   0,   1,   0,   0, 
-    192,   0,   0,   0,  60,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   1,   0, 
-      0,   0,   1,   0,   0,   0, 
-     80, 115,  67,  98, 117, 102, 
-      0, 171,  60,   0,   0,   0, 
-      2,   0,   0,   0,  92,   0, 
-      0,   0,  16,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0, 140,   0,   0,   0, 
-      0,   0,   0,   0,   8,   0, 
-      0,   0,   0,   0,   0,   0, 
-    152,   0,   0,   0,   0,   0, 
-      0,   0, 168,   0,   0,   0, 
-      8,   0,   0,   0,   4,   0, 
-      0,   0,   2,   0,   0,   0, 
-    176,   0,   0,   0,   0,   0, 
-      0,   0, 105,  82, 101, 115, 
-    111, 108, 117, 116, 105, 111, 
-    110,   0,   1,   0,   3,   0, 
-      1,   0,   2,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-    105,  84, 105, 109, 101,   0, 
-    171, 171,   0,   0,   3,   0, 
-      1,   0,   1,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-     77, 105,  99, 114, 111, 115, 
-    111, 102, 116,  32,  40,  82, 
-     41,  32,  72,  76,  83,  76, 
-     32,  83, 104,  97, 100, 101, 
-    114,  32,  67, 111, 109, 112, 
-    105, 108, 101, 114,  32,  49, 
-     48,  46,  49,   0,  73,  83, 
-     71,  78,  80,   0,   0,   0, 
-      2,   0,   0,   0,   8,   0, 
-      0,   0,  56,   0,   0,   0, 
-      0,   0,   0,   0,   1,   0, 
-      0,   0,   3,   0,   0,   0, 
-      0,   0,   0,   0,  15,   0, 
-      0,   0,  68,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   3,   0,   0,   0, 
-      1,   0,   0,   0,   3,   3, 
-      0,   0,  83,  86,  95,  80, 
-     79,  83,  73,  84,  73,  79, 
-     78,   0,  84,  69,  88,  67, 
-     79,  79,  82,  68,   0, 171, 
-    171, 171,  79,  83,  71,  78, 
-     44,   0,   0,   0,   1,   0, 
-      0,   0,   8,   0,   0,   0, 
-     32,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      3,   0,   0,   0,   0,   0, 
-      0,   0,  15,   0,   0,   0, 
-     83,  86,  95,  84,  65,  82, 
-     71,  69,  84,   0, 171, 171, 
-     83,  72,  68,  82, 252,   7, 
-      0,   0,  64,   0,   0,   0, 
-    255,   1,   0,   0,  89,   0, 
-      0,   4,  70, 142,  32,   0, 
-      0,   0,   0,   0,   1,   0, 
-      0,   0,  98,  16,   0,   3, 
-     50,  16,  16,   0,   1,   0, 
-      0,   0, 101,   0,   0,   3, 
-    242,  32,  16,   0,   0,   0, 
-      0,   0, 104,   0,   0,   2, 
-      5,   0,   0,   0,  56,   0, 
-      0,  11,  50,   0,  16,   0, 
-      0,   0,   0,   0, 166, 138, 
-     32,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   2,  64, 
-      0,   0, 205, 204, 204,  61, 
-     66,  96, 101,  63,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-     77,   0,   0,   6,  18,   0, 
-     16,   0,   0,   0,   0,   0, 
-      0, 208,   0,   0,  10,   0, 
-     16,   0,   0,   0,   0,   0, 
-     50,   0,   0,  15, 194,   0, 
-     16,   0,   0,   0,   0,   0, 
-     86,  17,  16,   0,   1,   0, 
-      0,   0,   2,  64,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0, 128, 191, 
-      0,   0, 128,  63,   2,  64, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-    128,  63,   0,   0,   0,   0, 
-     54,   0,   0,   8,  50,   0, 
-     16,   0,   1,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,  48,   0,   0,   1, 
-     33,   0,   0,   7,  66,   0, 
-     16,   0,   1,   0,   0,   0, 
-     26,   0,  16,   0,   1,   0, 
-      0,   0,   1,  64,   0,   0, 
-     66,   0,   0,   0,   3,   0, 
-      4,   3,  42,   0,  16,   0, 
-      1,   0,   0,   0,  43,   0, 
-      0,   5,  66,   0,  16,   0, 
-      1,   0,   0,   0,  26,   0, 
-     16,   0,   1,   0,   0,   0, 
-     56,   0,   0,   7, 130,   0, 
-     16,   0,   1,   0,   0,   0, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,   1,  64,   0,   0, 
-     53, 165, 231,  64,  50,   0, 
-      0,  15, 114,   0,  16,   0, 
-      2,   0,   0,   0, 166,  10, 
-     16,   0,   1,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-      0,  63, 143, 194, 117,  60, 
-     10, 215,  35,  60,   0,   0, 
-      0,   0,   2,  64,   0,   0, 
-      0,   0, 128,  63,   0,   0, 
-    128,  63,   0,   0, 128,  63, 
-      0,   0,   0,   0,  56,   0, 
-      0,   7, 130,   0,  16,   0, 
-      2,   0,   0,   0,  42,   0, 
-     16,   0,   0,   0,   0,   0, 
-     10,   0,  16,   0,   2,   0, 
-      0,   0,  65,   0,   0,   5, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,  58,   0,  16,   0, 
-      1,   0,   0,   0,  50,   0, 
-      0,  10, 130,   0,  16,   0, 
-      1,   0,   0,   0,  42,   0, 
-     16,   0,   1,   0,   0,   0, 
-      1,  64,   0,   0,  53, 165, 
-    231,  64,  58,   0,  16, 128, 
-     65,   0,   0,   0,   1,   0, 
-      0,   0,  50,   0,   0,  10, 
-     18,   0,  16,   0,   3,   0, 
-      0,   0,  42, 128,  32,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   1,  64,   0,   0, 
-      0,   0,   0,  64,  42,   0, 
-     16,   0,   1,   0,   0,   0, 
-     77,   0,   0,   6,  18,   0, 
-     16,   0,   3,   0,   0,   0, 
-      0, 208,   0,   0,  10,   0, 
-     16,   0,   3,   0,   0,   0, 
-     50,   0,   0,  10, 130,   0, 
-     16,   0,   1,   0,   0,   0, 
-     10,   0,  16, 128,  65,   0, 
-      0,   0,   3,   0,   0,   0, 
-      1,  64,   0,   0, 205, 204, 
-    204,  61,  58,   0,  16,   0, 
-      1,   0,   0,   0,  56,   0, 
-      0,   7,  34,   0,  16,   0, 
-      3,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-     58,   0,  16,   0,   2,   0, 
-      0,   0,  14,   0,   0,   7, 
-     18,   0,  16,   0,   3,   0, 
-      0,   0,  26,   0,  16,   0, 
-      0,   0,   0,   0,  26,   0, 
-     16,   0,   2,   0,   0,   0, 
-     50,   0,   0,   9,  50,   0, 
-     16,   0,   2,   0,   0,   0, 
-    230,  10,  16,   0,   0,   0, 
-      0,   0,   6,   0,  16,   0, 
-      2,   0,   0,   0,  70,   0, 
-     16,   0,   3,   0,   0,   0, 
-     65,   0,   0,   5,  50,   0, 
-     16,   0,   3,   0,   0,   0, 
-     22,   5,  16,   0,   2,   0, 
-      0,   0,   0,   0,   0,   7, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,  42,   0,  16,   0, 
-      1,   0,   0,   0,   1,  64, 
-      0,   0,  18, 131, 249,  65, 
-     65,   0,   0,   5,  66,   0, 
-     16,   0,   3,   0,   0,   0, 
-     58,   0,  16,   0,   1,   0, 
-      0,   0,  50,   0,   0,  15, 
-    114,   0,  16,   0,   4,   0, 
-      0,   0,  70,   2,  16,   0, 
-      3,   0,   0,   0,   2,  64, 
-      0,   0, 172, 197,  39,  55, 
-    172, 197,  39,  55, 172, 197, 
-     39,  55,   0,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0, 137,  65,  62,   0,   0, 
-      0,   0,  50,   0,   0,  15, 
-    194,   0,  16,   0,   3,   0, 
-      0,   0,   6,   4,  16,   0, 
-      3,   0,   0,   0,   2,  64, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0, 172, 197, 
-     39,  55, 172, 197,  39,  55, 
-      2,  64,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-    205, 111, 245,  70, 205, 111, 
-    245,  70,  16,   0,   0,  10, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,   2,  64,   0,   0, 
-    130,  43,  85,  65, 240,  22, 
-    188,  65, 153, 176, 173,  65, 
-      0,   0,   0,   0,  70,   2, 
-     16,   0,   4,   0,   0,   0, 
-     16,   0,   0,  10, 130,   0, 
-     16,   0,   2,   0,   0,   0, 
-      2,  64,   0,   0,  56, 248, 
-    168,  65, 127, 217, 229,  65, 
-     50, 230,  62,  65,   0,   0, 
-      0,   0,  70,   2,  16,   0, 
-      4,   0,   0,   0,  26,   0, 
-      0,   5,  18,   0,  16,   0, 
-      4,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-     26,   0,   0,   5,  34,   0, 
-     16,   0,   4,   0,   0,   0, 
-     58,   0,  16,   0,   2,   0, 
-      0,   0,  14,   0,   0,   7, 
-    194,   0,  16,   0,   3,   0, 
-      0,   0, 166,  14,  16,   0, 
-      3,   0,   0,   0,   6,   4, 
-     16,   0,   4,   0,   0,   0, 
-     26,   0,   0,   5, 194,   0, 
-     16,   0,   3,   0,   0,   0, 
-    166,  14,  16,   0,   3,   0, 
-      0,   0,   0,   0,   0,   8, 
-     50,   0,  16,   0,   3,   0, 
-      0,   0,  22,   5,  16,   0, 
-      2,   0,   0,   0,  70,   0, 
-     16, 128,  65,   0,   0,   0, 
-      3,   0,   0,   0,   0,   0, 
-      0,  10,  50,   0,  16,   0, 
-      3,   0,   0,   0,  70,   0, 
-     16,   0,   3,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-      0, 191,   0,   0,   0, 191, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,  50,   0,   0,  12, 
-     50,   0,  16,   0,   3,   0, 
-      0,   0, 230,  10,  16,   0, 
-      3,   0,   0,   0,   2,  64, 
-      0,   0, 102, 102, 102,  63, 
-    102, 102, 102,  63,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-     70,   0,  16,   0,   3,   0, 
-      0,   0,   0,   0,   0,  10, 
-     50,   0,  16,   0,   3,   0, 
-      0,   0,  70,   0,  16,   0, 
-      3,   0,   0,   0,   2,  64, 
-      0,   0, 102, 102, 230, 190, 
-    102, 102, 230, 190,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-     56,   0,   0,  10,  50,   0, 
-     16,   0,   2,   0,   0,   0, 
-     70,   0,  16,   0,   2,   0, 
-      0,   0,   2,  64,   0,   0, 
-      0,   0,  32,  65,   0,   0, 
-     32,  65,   0,   0,   0,   0, 
-      0,   0,   0,   0,  26,   0, 
-      0,   5,  50,   0,  16,   0, 
-      2,   0,   0,   0,  70,   0, 
-     16,   0,   2,   0,   0,   0, 
-     50,   0,   0,  15,  50,   0, 
-     16,   0,   2,   0,   0,   0, 
-     70,   0,  16,   0,   2,   0, 
-      0,   0,   2,  64,   0,   0, 
-      0,   0,   0,  64,   0,   0, 
-      0,  64,   0,   0,   0,   0, 
-      0,   0,   0,   0,   2,  64, 
-      0,   0,   0,   0, 128, 191, 
-      0,   0, 128, 191,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-     50,   0,   0,  14,  50,   0, 
-     16,   0,   2,   0,   0,   0, 
-     70,   0,  16, 128, 129,   0, 
-      0,   0,   2,   0,   0,   0, 
-      2,  64,   0,   0,  10, 215, 
-     35,  60,  10, 215,  35,  60, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,  70,   0,  16, 128, 
-    129,   0,   0,   0,   3,   0, 
-      0,   0,   0,   0,   0,   8, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,  26,   0,  16, 128, 
-     65,   0,   0,   0,   2,   0, 
-      0,   0,  10,   0,  16,   0, 
-      2,   0,   0,   0,   0,   0, 
-      0,   7, 130,   0,  16,   0, 
-      2,   0,   0,   0,  26,   0, 
-     16,   0,   2,   0,   0,   0, 
-     10,   0,  16,   0,   2,   0, 
-      0,   0,  52,   0,   0,   7, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,  58,   0,  16,   0, 
-      1,   0,   0,   0,  58,   0, 
-     16,   0,   2,   0,   0,   0, 
-     52,   0,   0,   7,  18,   0, 
-     16,   0,   2,   0,   0,   0, 
-     26,   0,  16,   0,   2,   0, 
-      0,   0,  10,   0,  16,   0, 
-      2,   0,   0,   0,  50,   0, 
-      0,   9, 130,   0,  16,   0, 
-      1,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-      1,  64,   0,   0, 154, 153, 
-     25,  63,  10,   0,  16,   0, 
-      2,   0,   0,   0,  50,   0, 
-      0,  10,  66,   0,  16,   0, 
-      1,   0,   0,   0,  10,   0, 
-     16, 128,  65,   0,   0,   0, 
-      0,   0,   0,   0,   1,  64, 
-      0,   0,   0,   0, 160,  64, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,   0,   0,   0,  10, 
-    194,   0,  16,   0,   1,   0, 
-      0,   0, 166,  14,  16,   0, 
-      1,   0,   0,   0,   2,  64, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-    160, 192,  10, 215,  35, 188, 
-     56,   0,   0,   8,  66,   0, 
-     16,   0,   1,   0,   0,   0, 
-     42,   0,  16, 128, 129,   0, 
-      0,   0,   1,   0,   0,   0, 
-      1,  64,   0,   0,   0,   0, 
-      0,  63,  51,   0,   0,   7, 
-     66,   0,  16,   0,   1,   0, 
-      0,   0,  42,   0,  16,   0, 
-      1,   0,   0,   0,   1,  64, 
-      0,   0,   0,   0, 128,  63, 
-     50,   0,   0,   9,  66,   0, 
-     16,   0,   1,   0,   0,   0, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,   1,  64,   0,   0, 
-    205, 204,  76,  61,   1,  64, 
-      0,   0, 205, 204,  76,  61, 
-     56,   0,   0,   7,  18,   0, 
-     16,   0,   2,   0,   0,   0, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,   1,  64,   0,   0, 
-      0,   0,   0, 192,   0,   0, 
-      0,   8,  66,   0,  16,   0, 
-      1,   0,   0,   0,  42,   0, 
-     16, 128,  65,   0,   0,   0, 
-      1,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-     14,   0,   0,  10, 130,   0, 
-     16,   0,   1,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-    128,  63,   0,   0, 128,  63, 
-      0,   0, 128,  63,   0,   0, 
-    128,  63,  10,   0,  16,   0, 
-      2,   0,   0,   0,  56,  32, 
-      0,   7,  66,   0,  16,   0, 
-      1,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,  50,   0,   0,   9, 
-    130,   0,  16,   0,   1,   0, 
-      0,   0,  42,   0,  16,   0, 
-      1,   0,   0,   0,   1,  64, 
-      0,   0,   0,   0,   0, 192, 
-      1,  64,   0,   0,   0,   0, 
-     64,  64,  56,   0,   0,   7, 
-     66,   0,  16,   0,   1,   0, 
-      0,   0,  42,   0,  16,   0, 
-      1,   0,   0,   0,  42,   0, 
-     16,   0,   1,   0,   0,   0, 
-     56,   0,   0,   7,  66,   0, 
-     16,   0,   1,   0,   0,   0, 
-     42,   0,  16,   0,   1,   0, 
-      0,   0,  58,   0,  16,   0, 
-      1,   0,   0,   0,  14,   0, 
-      0,   7, 130,   0,  16,   0, 
-      1,   0,   0,   0,  42,   0, 
-     16,   0,   3,   0,   0,   0, 
-     42,   0,  16,   0,   2,   0, 
-      0,   0,  50,   0,   0,   9, 
-     18,   0,  16,   0,   1,   0, 
-      0,   0,  42,   0,  16,   0, 
-      1,   0,   0,   0,  58,   0, 
-     16,   0,   1,   0,   0,   0, 
-     10,   0,  16,   0,   1,   0, 
-      0,   0,  30,   0,   0,   7, 
-     34,   0,  16,   0,   1,   0, 
-      0,   0,  26,   0,  16,   0, 
-      1,   0,   0,   0,   1,  64, 
-      0,   0,   1,   0,   0,   0, 
-     22,   0,   0,   1,  54,   0, 
-      0,   5, 130,  32,  16,   0, 
-      0,   0,   0,   0,  10,   0, 
-     16,   0,   1,   0,   0,   0, 
-     54,   0,   0,   8, 114,  32, 
-     16,   0,   0,   0,   0,   0, 
-      2,  64,   0,   0,   0,   0, 
-    128,  63,   0,   0, 128,  63, 
-      0,   0, 128,  63,   0,   0, 
-      0,   0,  62,   0,   0,   1, 
-     83,  84,  65,  84, 116,   0, 
-      0,   0,  62,   0,   0,   0, 
-      5,   0,   0,   0,   0,   0, 
-      0,   0,   2,   0,   0,   0, 
-     52,   0,   0,   0,   2,   0, 
-      0,   0,   0,   0,   0,   0, 
-      1,   0,   0,   0,   1,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      3,   0,   0,   0,   0,   0, 
-      0,   0,   8,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0,   0,   0, 
-      0,   0,   0,   0
-};
-
-const BYTE g_VertyShader[] = {
-	68, 88, 66, 67, 76, 75,
-	108, 163, 29, 221, 215, 151,
-	233, 28, 62, 114, 145, 31,
-	52, 111, 1, 0, 0, 0,
-	176, 2, 0, 0, 5, 0,
-	0, 0, 52, 0, 0, 0,
-	128, 0, 0, 0, 180, 0,
-	0, 0, 12, 1, 0, 0,
-	52, 2, 0, 0, 82, 68,
-	69, 70, 68, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	28, 0, 0, 0, 0, 4,
-	254, 255, 0, 1, 0, 0,
-	28, 0, 0, 0, 77, 105,
-	99, 114, 111, 115, 111, 102,
-	116, 32, 40, 82, 41, 32,
-	72, 76, 83, 76, 32, 83,
-	104, 97, 100, 101, 114, 32,
-	67, 111, 109, 112, 105, 108,
-	101, 114, 32, 49, 48, 46,
-	49, 0, 73, 83, 71, 78,
-	44, 0, 0, 0, 1, 0,
-	0, 0, 8, 0, 0, 0,
-	32, 0, 0, 0, 0, 0,
-	0, 0, 6, 0, 0, 0,
-	1, 0, 0, 0, 0, 0,
-	0, 0, 1, 1, 0, 0,
-	83, 86, 95, 86, 69, 82,
-	84, 69, 88, 73, 68, 0,
-	79, 83, 71, 78, 80, 0,
-	0, 0, 2, 0, 0, 0,
-	8, 0, 0, 0, 56, 0,
-	0, 0, 0, 0, 0, 0,
-	1, 0, 0, 0, 3, 0,
-	0, 0, 0, 0, 0, 0,
-	15, 0, 0, 0, 68, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 3, 0,
-	0, 0, 1, 0, 0, 0,
-	3, 12, 0, 0, 83, 86,
-	95, 80, 79, 83, 73, 84,
-	73, 79, 78, 0, 84, 69,
-	88, 67, 79, 79, 82, 68,
-	0, 171, 171, 171, 83, 72,
-	68, 82, 32, 1, 0, 0,
-	64, 0, 1, 0, 72, 0,
-	0, 0, 96, 0, 0, 4,
-	18, 16, 16, 0, 0, 0,
-	0, 0, 6, 0, 0, 0,
-	103, 0, 0, 4, 242, 32,
-	16, 0, 0, 0, 0, 0,
-	1, 0, 0, 0, 101, 0,
-	0, 3, 50, 32, 16, 0,
-	1, 0, 0, 0, 104, 0,
-	0, 2, 1, 0, 0, 0,
-	54, 0, 0, 8, 194, 32,
-	16, 0, 0, 0, 0, 0,
-	2, 64, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	128, 63, 1, 0, 0, 7,
-	18, 0, 16, 0, 0, 0,
-	0, 0, 10, 16, 16, 0,
-	0, 0, 0, 0, 1, 64,
-	0, 0, 1, 0, 0, 0,
-	85, 0, 0, 7, 66, 0,
-	16, 0, 0, 0, 0, 0,
-	10, 16, 16, 0, 0, 0,
-	0, 0, 1, 64, 0, 0,
-	1, 0, 0, 0, 86, 0,
-	0, 5, 50, 0, 16, 0,
-	0, 0, 0, 0, 134, 0,
-	16, 0, 0, 0, 0, 0,
-	0, 0, 0, 10, 194, 0,
-	16, 0, 0, 0, 0, 0,
-	6, 4, 16, 0, 0, 0,
-	0, 0, 2, 64, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 191,
-	0, 0, 0, 191, 54, 0,
-	0, 5, 50, 32, 16, 0,
-	1, 0, 0, 0, 70, 0,
-	16, 0, 0, 0, 0, 0,
-	0, 0, 0, 7, 18, 32,
-	16, 0, 0, 0, 0, 0,
-	42, 0, 16, 0, 0, 0,
-	0, 0, 42, 0, 16, 0,
-	0, 0, 0, 0, 56, 0,
-	0, 7, 34, 32, 16, 0,
-	0, 0, 0, 0, 58, 0,
-	16, 0, 0, 0, 0, 0,
-	1, 64, 0, 0, 0, 0,
-	0, 192, 62, 0, 0, 1,
-	83, 84, 65, 84, 116, 0,
-	0, 0, 9, 0, 0, 0,
-	1, 0, 0, 0, 0, 0,
-	0, 0, 3, 0, 0, 0,
-	3, 0, 0, 0, 0, 0,
-	0, 0, 2, 0, 0, 0,
-	1, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	2, 0, 0, 0, 0, 0,
-	0, 0, 1, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0
-};
-
-#include <dwmapi.h>
-#include <mmsystem.h>
-#include <setupapi.h>
-
-static const GUID GUID_DEVINTERFACE_DISPLAY_ADAPTER = { 0x5b45201d, 0xf2f2, 0x4f3b, { 0x85, 0xbb, 0x30, 0xff, 0x1f, 0x95, 0x35, 0x99 } };
-
-#pragma comment(lib, "dwmapi")
-
-static bool IsSafeGPUDriver()
-{
-	static auto hSetupAPI = LoadLibraryW(L"setupapi.dll");
-	if (!hSetupAPI)
-	{
-		return false;
-	}
-
-	static auto _SetupDiGetClassDevsW = (decltype(&SetupDiGetClassDevsW))GetProcAddress(hSetupAPI, "SetupDiGetClassDevsW");
-	static auto _SetupDiBuildDriverInfoList = (decltype(&SetupDiBuildDriverInfoList))GetProcAddress(hSetupAPI, "SetupDiBuildDriverInfoList");
-	static auto _SetupDiEnumDeviceInfo = (decltype(&SetupDiEnumDeviceInfo))GetProcAddress(hSetupAPI, "SetupDiEnumDeviceInfo");
-	static auto _SetupDiEnumDriverInfoW = (decltype(&SetupDiEnumDriverInfoW))GetProcAddress(hSetupAPI, "SetupDiEnumDriverInfoW");
-	static auto _SetupDiDestroyDeviceInfoList = (decltype(&SetupDiDestroyDeviceInfoList))GetProcAddress(hSetupAPI, "SetupDiDestroyDeviceInfoList");
-
-	HDEVINFO devInfoSet = _SetupDiGetClassDevsW(&GUID_DEVINTERFACE_DISPLAY_ADAPTER, NULL, NULL,
-	DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-
-	bool safe = true;
-
-	for (int i = 0;; i++)
-	{
-		SP_DEVINFO_DATA devInfo = { sizeof(SP_DEVINFO_DATA) };
-		if (!_SetupDiEnumDeviceInfo(devInfoSet, i, &devInfo))
-		{
-			break;
-		}
-
-		if (!_SetupDiBuildDriverInfoList(devInfoSet, &devInfo, SPDIT_COMPATDRIVER))
-		{
-			safe = false;
-			break;
-		}
-
-		SP_DRVINFO_DATA drvInfo = { sizeof(SP_DRVINFO_DATA) };
-		if (_SetupDiEnumDriverInfoW(devInfoSet, &devInfo, SPDIT_COMPATDRIVER, 0, &drvInfo))
-		{
-			ULARGE_INTEGER driverDate = {0};
-			driverDate.HighPart = drvInfo.DriverDate.dwHighDateTime;
-			driverDate.LowPart = drvInfo.DriverDate.dwLowDateTime;
-			
-			// drivers from after 2007-01-01 (to prevent in-box driver from being wrong) and 2020-01-01 are 'unsafe' and might crash
-			if (driverDate.QuadPart >= 128120832000000000ULL && driverDate.QuadPart < 132223104000000000ULL)
-			{
-				safe = false;
-				break;
-			}
-		}
-	}
-
-	_SetupDiDestroyDeviceInfoList(devInfoSet);
-
-	return safe;
-}
-
-static void InitializeRenderOverlay(winrt::Windows::UI::Xaml::Controls::SwapChainPanel swapChainPanel, int w, int h)
-{
-	auto nativePanel = swapChainPanel.as<ISwapChainPanelNative>();
-
-	auto run = [w, h, swapChainPanel, nativePanel]()
-	{
-		auto loadSystemDll = [](auto dll)
-		{
-			wchar_t systemPath[512];
-			GetSystemDirectory(systemPath, _countof(systemPath));
-
-			wcscat_s(systemPath, dll);
-
-			return LoadLibrary(systemPath);
-		};
-
-		ComPtr<ID3D11Device> g_pd3dDevice = NULL;
-		ComPtr<ID3D11DeviceContext> g_pd3dDeviceContext = NULL;
-		ComPtr<IDXGISwapChain1> g_pSwapChain = NULL;
-		ComPtr<ID3D11RenderTargetView> g_mainRenderTargetView = NULL;
-
-		// Setup swap chain
-		DXGI_SWAP_CHAIN_DESC1 sd;
-		ZeroMemory(&sd, sizeof(sd));
-		sd.BufferCount = 2;
-		sd.Width = w;
-		sd.Height = h;
-		sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-		sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-		sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		sd.SampleDesc.Count = 1;
-		sd.SampleDesc.Quality = 0;
-		sd.Scaling = DXGI_SCALING_STRETCH;
-		sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-
-		UINT createDeviceFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-		//createDeviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
-		D3D_FEATURE_LEVEL featureLevel;
-
-		// so we'll fail if FL11 isn't supported
-		const D3D_FEATURE_LEVEL featureLevelArray[1] = {
-			D3D_FEATURE_LEVEL_11_0,
-		};
-
-		auto d3d11 = loadSystemDll(L"\\d3d11.dll");
-		auto _D3D11CreateDevice = (decltype(&D3D11CreateDevice))GetProcAddress(d3d11, "D3D11CreateDevice");
-
-		if (_D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, createDeviceFlags, featureLevelArray, std::size(featureLevelArray), D3D11_SDK_VERSION, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext) != S_OK)
-		{
-			return;
-		}
-
-		ComPtr<IDXGIDevice1> device1;
-		if (FAILED(g_pd3dDevice.As(&device1)))
-		{
-			return;
-		}
-
-		ComPtr<IDXGIAdapter> adapter;
-		if (FAILED(device1->GetAdapter(&adapter)))
-		{
-			return;
-		}
-
-		ComPtr<IDXGIFactory> parent;
-		if (FAILED(adapter->GetParent(__uuidof(IDXGIFactory), &parent)))
-		{
-			return;
-		}
-
-		ComPtr<IDXGIFactory3> factory3;
-		if (FAILED(parent.As(&factory3)))
-		{
-			return;
-		}
-
-		if (FAILED(factory3->CreateSwapChainForComposition(g_pd3dDevice.Get(), &sd, NULL, &g_pSwapChain)))
-		{
-			return;
-		}
-
-		{
-			ComPtr<ID3D11Texture2D> pBackBuffer;
-			g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
-			g_pd3dDevice->CreateRenderTargetView(pBackBuffer.Get(), NULL, &g_mainRenderTargetView);
-		}
-
-		swapChainPanel.Dispatcher().TryRunAsync(
-		winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
-		[g_pSwapChain, nativePanel]()
-		{
-			nativePanel->SetSwapChain(g_pSwapChain.Get());
-		});
-
-		ComPtr<ID3D11VertexShader> vs;
-		ComPtr<ID3D11PixelShader> ps;
-
-		g_pd3dDevice->CreatePixelShader(g_PixyShader, sizeof(g_PixyShader), NULL, &ps);
-		g_pd3dDevice->CreateVertexShader(g_VertyShader, sizeof(g_VertyShader), NULL, &vs);
-
-		ComPtr<ID3D11BlendState> bs;
-
-		{
-			D3D11_BLEND_DESC desc = { 0 };
-			desc.AlphaToCoverageEnable = false;
-			desc.RenderTarget[0].BlendEnable = true;
-			desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-			desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-			desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-			desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-			desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
-			desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-			desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-
-			g_pd3dDevice->CreateBlendState(&desc, &bs);
-		}
-
-		struct CBuf
-		{
-			float res[2];
-			float sec;
-			float pad;
-		};
-
-		ComPtr<ID3D11Buffer> cbuf;
-
-		{
-			D3D11_BUFFER_DESC desc;
-			desc.ByteWidth = sizeof(CBuf);
-			desc.Usage = D3D11_USAGE_DYNAMIC;
-			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-			desc.MiscFlags = 0;
-			g_pd3dDevice->CreateBuffer(&desc, NULL, &cbuf);
-		}
-
-		while (g_uui.ten)
-		{
-			// Setup viewport
-			D3D11_VIEWPORT vp;
-			memset(&vp, 0, sizeof(D3D11_VIEWPORT));
-			vp.Width = w;
-			vp.Height = h;
-			vp.MinDepth = 0.0f;
-			vp.MaxDepth = 1.0f;
-			vp.TopLeftX = vp.TopLeftY = 0;
-			g_pd3dDeviceContext->RSSetViewports(1, &vp);
-
-			auto rtv = g_mainRenderTargetView.Get();
-			g_pd3dDeviceContext->OMSetRenderTargets(1, &rtv, NULL);
-
-			float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			g_pd3dDeviceContext->ClearRenderTargetView(rtv, clearColor);
-
-			g_pd3dDeviceContext->VSSetShader(vs.Get(), NULL, 0);
-			g_pd3dDeviceContext->PSSetShader(ps.Get(), NULL, 0);
-
-			auto cb = cbuf.Get();
-			g_pd3dDeviceContext->VSSetConstantBuffers(0, 1, &cb);
-			g_pd3dDeviceContext->PSSetConstantBuffers(0, 1, &cb);
-
-			g_pd3dDeviceContext->OMSetBlendState(bs.Get(), NULL, 0xFFFFFFFF);
-
-			static auto startTime = std::chrono::steady_clock::now();
-
-			D3D11_MAPPED_SUBRESOURCE mapped_resource;
-			if (SUCCEEDED(g_pd3dDeviceContext->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped_resource)))
-			{
-				auto c = static_cast<CBuf*>(mapped_resource.pData);
-				c->res[0] = static_cast<float>(w);
-				c->res[1] = static_cast<float>(h);
-				auto now = std::chrono::steady_clock::now();
-				c->sec = std::chrono::duration<float>(now - startTime).count();
-				g_pd3dDeviceContext->Unmap(cb, 0);
-			}
-
-			g_pd3dDeviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-			g_pd3dDeviceContext->Draw(4, 0);
-
-			g_pSwapChain->Present(0, 0);
-			DwmFlush();
-		}
-	};
-
-	std::thread([run]()
-	{
-		if (IsSafeGPUDriver())
-		{
-			run();
-		}
-
-		// prevent the thread from exiting (the CRT is broken and will crash on thread exit in some cases)
-		WaitForSingleObject(GetCurrentProcess(), INFINITE);
-	}).detach();
-}
-
-void UI_CreateWindow()
-{
-	g_uui.taskbarMsg = RegisterWindowMessage(L"TaskbarButtonCreated");
-
-#ifdef GTA_FIVE
-	const wchar_t* updaterWindowTitle = L"DFive Client";
-#else
-	const wchar_t* updaterWindowTitle = PRODUCT_NAME;
-#endif
-	HWND rootWindow = CreateWindowEx(0, L"Updater", updaterWindowTitle, 13238272 /* lol */, 0x80000000, 0, g_dpi.ScaleX(500), g_dpi.ScaleY(129), NULL, NULL, GetModuleHandle(NULL), 0);
-
-	int wwidth = 500;
-	int wheight = 139;
-
-	if (!g_uui.tenMode)
-	{
-		INITCOMMONCONTROLSEX controlSex;
-		controlSex.dwSize = sizeof(controlSex);
-		controlSex.dwICC = 16416; // lazy bum
-		InitCommonControlsEx(&controlSex);
-
-		HFONT font = UI_CreateScaledFont(-12, 0, 0, 0, 0, 0, 0, 0, 1, 8, 0, 5, 2, L"Tahoma");
-
-		// TODO: figure out which static is placed where
-		HWND static1 = CreateWindowEx(0x20, L"static", L"static1", 0x50000000, g_dpi.ScaleX(15), g_dpi.ScaleY(15), g_dpi.ScaleX(455), g_dpi.ScaleY(25), rootWindow, 0, GetModuleHandle(NULL) /* what?! */, 0);
-
-		SendMessage(static1, WM_SETFONT, (WPARAM)font, 0);
-
-		HWND cancelButton = CreateWindowEx(0, L"button", L"Cancel", 0x50000000, g_dpi.ScaleX(395), g_dpi.ScaleY(64), g_dpi.ScaleX(75), g_dpi.ScaleY(25), rootWindow, 0, GetModuleHandle(NULL), 0);
-		SendMessage(cancelButton, WM_SETFONT, (WPARAM)font, 0);
-
-		HWND progressBar = CreateWindowEx(0, L"msctls_progress32", 0, 0x50000000, g_dpi.ScaleX(15), g_dpi.ScaleY(40), g_dpi.ScaleX(455), g_dpi.ScaleY(15), rootWindow, 0, GetModuleHandle(NULL), 0);
-		SendMessage(progressBar, PBM_SETRANGE32, 0, 10000);
-
-		HWND static2 = CreateWindowEx(0x20, L"static", L"static2", 0x50000000, g_dpi.ScaleX(15), g_dpi.ScaleY(68), g_dpi.ScaleX(370), g_dpi.ScaleY(25), rootWindow, 0, GetModuleHandle(NULL) /* what?! */, 0);
-		SendMessage(static2, WM_SETFONT, (WPARAM)font, 0);
-
-		g_uui.cancelButton = cancelButton;
-		g_uui.progressBar = progressBar;
-		g_uui.topStatic = static1;
-		g_uui.bottomStatic = static2;
-	}
-	else
-	{
-		wwidth = 640;
-		wheight = 340;
-
-		// make TenUI
-		auto ten = std::make_unique<TenUI>();
-		ten->uiSource = std::move(DesktopWindowXamlSource{});
-
-		// attach window
-		auto interop = ten->uiSource.as<IDesktopWindowXamlSourceNative>();
-		winrt::check_hresult(interop->AttachToWindow(rootWindow));
-
-		// setup position
-		HWND childHwnd;
-		interop->get_WindowHandle(&childHwnd);
-
-		SetWindowLong(childHwnd, GWL_EXSTYLE, GetWindowLong(childHwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT | WS_EX_LAYERED);
-
-		SetWindowPos(childHwnd, 0, 0, 0, g_dpi.ScaleX(wwidth), g_dpi.ScaleY(wheight), SWP_SHOWWINDOW);
-
-		auto doc = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(g_mainXaml);
-		auto ui = doc.as<winrt::Windows::UI::Xaml::FrameworkElement>();
-
-		// Load custom DFive logo from embedded IDM_BACKDROP (MEOW) PNG resource synchronously
-		try
-		{
-			auto logoObj = ui.FindName(L"LogoImage");
-			if (logoObj)
-			{
-				auto logoImg = logoObj.as<winrt::Windows::UI::Xaml::Controls::Image>();
-				HMODULE hMod = GetModuleHandleW(nullptr);
-				HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(IDM_BACKDROP), L"MEOW");
-				if (hRes)
-				{
-					DWORD resSize = SizeofResource(hMod, hRes);
-					HGLOBAL hData = LoadResource(hMod, hRes);
-					if (hData && resSize > 0)
-					{
-						const void* bytes = LockResource(hData);
-						if (bytes)
-						{
-							HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, resSize);
-							if (hMem)
-							{
-								void* dst = GlobalLock(hMem);
-								if (dst)
-								{
-									memcpy(dst, bytes, resSize);
-									GlobalUnlock(hMem);
-
-									ComPtr<IStream> comStream;
-									if (SUCCEEDED(CreateStreamOnHGlobal(hMem, TRUE, &comStream)))
-									{
-										winrt::Windows::Storage::Streams::IRandomAccessStream winrtStream{ nullptr };
-										if (SUCCEEDED(CreateRandomAccessStreamOverStream(
-												comStream.Get(),
-												BSOS_DEFAULT,
-												winrt::guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(),
-												winrt::put_abi(winrtStream))))
-										{
-											winrt::Windows::UI::Xaml::Media::Imaging::BitmapImage bitmap;
-											bitmap.SetSource(winrtStream);
-											logoImg.Source(bitmap);
-										}
-									}
-									else
-									{
-										GlobalFree(hMem);
-									}
-								}
-								else
-								{
-									GlobalFree(hMem);
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		catch (...)
-		{
-		}
-
-		ten->topStatic = ui.FindName(L"static1").as<winrt::Windows::UI::Xaml::Controls::TextBlock>();
-		ten->bottomStatic = ui.FindName(L"static2").as<winrt::Windows::UI::Xaml::Controls::TextBlock>();
-		ten->progressBar = ui.FindName(L"progressBar").as<winrt::Windows::UI::Xaml::Controls::ProgressBar>();
-
-		ten->uiSource.Content(ui);
-
-		g_uui.tenWindow = FindWindowExW(rootWindow, NULL, L"Windows.UI.Core.CoreWindow", NULL);
-
-		g_uui.ten = std::move(ten);
-	}
-
-	g_uui.rootWindow = rootWindow;
-
-	RECT wndRect;
-	wndRect.left = 0;
-	wndRect.top = 0;
-	wndRect.right = g_dpi.ScaleX(wwidth);
-	wndRect.bottom = g_dpi.ScaleY(wheight);
-
-	HWND desktop = GetDesktopWindow();
-	HDC dc = GetDC(desktop);
-	int width = GetDeviceCaps(dc, 8);
-	int height = GetDeviceCaps(dc, 10);
-
-	ReleaseDC(desktop, dc);
-
-	SetTimer(rootWindow, 0, 20, NULL);
-
-	MoveWindow(rootWindow, (width - g_dpi.ScaleX(wwidth)) / 2, (height - g_dpi.ScaleY(wheight)) / 2, wndRect.right - wndRect.left, wndRect.bottom - wndRect.top, TRUE);
-
-	{
-		int cornerRadius = g_dpi.ScaleX(18);
-		HRGN hRgn = CreateRoundRectRgn(0, 0, wndRect.right - wndRect.left + 1, wndRect.bottom - wndRect.top + 1, cornerRadius, cornerRadius);
-		SetWindowRgn(rootWindow, hRgn, TRUE);
-	}
-
-	ShowWindow(rootWindow, TRUE);
-}
-
-LRESULT CALLBACK UI_WndProc(HWND hWnd, UINT uMsg, WPARAM wparam, LPARAM lparam)
-{
-	switch (uMsg)
-	{
-		case WM_NCHITTEST:
-			if (g_uui.tenMode)
-			{
-				return HTCAPTION;
-			}
-		case WM_NCCALCSIZE:
-			if (g_uui.tenMode)
-			{
-				return 0;
-			}
-		case WM_NCCREATE:
-			{
-				// Only Windows 10+ supports EnableNonClientDpiScaling
-				if (IsWindows10OrGreater())
-				{
-					HMODULE user32 = LoadLibrary(L"user32.dll");
-
-					if (user32)
-					{
-						auto EnableNonClientDpiScaling = (decltype(&::EnableNonClientDpiScaling))GetProcAddress(user32, "EnableNonClientDpiScaling");
-
-						if (EnableNonClientDpiScaling)
-						{
-							EnableNonClientDpiScaling(hWnd);
-						}
-
-						FreeLibrary(user32);
-					}
-				}
-
-				return DefWindowProc(hWnd, uMsg, wparam, lparam);
-			}
-		
-		case WM_CTLCOLORSTATIC:
-			SetBkMode((HDC)wparam, TRANSPARENT);
-			SetTextColor((HDC)wparam, COLORREF(GetSysColor(COLOR_WINDOWTEXT)));
-
-			return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
-		case WM_COMMAND:
-			if ((HWND)lparam == g_uui.cancelButton)
-			{
-				g_uui.canceled = true;
-			}
-
-			break;
-		case WM_TIMER:
-			SetWindowText(g_uui.topStatic, g_uui.topText);
-			SetWindowText(g_uui.bottomStatic, g_uui.bottomText);
-			break;
-		case WM_PAINT:
-			{
-				PAINTSTRUCT ps;
-				HDC dc = BeginPaint(hWnd, &ps);
-			
-				EndPaint(hWnd, &ps);
-				break;
-			}
-		case WM_DPICHANGED:
-			{
-				// Set the new DPI
-				g_dpi.SetScale(LOWORD(wparam), HIWORD(wparam));
-
-				// Resize the window
-				LPRECT newScale = (LPRECT)lparam;
-				SetWindowPos(hWnd, HWND_TOP, newScale->left, newScale->top, newScale->right - newScale->left, newScale->bottom - newScale->top, SWP_NOZORDER | SWP_NOACTIVATE);
-
-				{
-					int cornerRadius = g_dpi.ScaleX(10);
-					HRGN hRgn = CreateRoundRectRgn(0, 0, newScale->right - newScale->left + 1, newScale->bottom - newScale->top + 1, cornerRadius, cornerRadius);
-					SetWindowRgn(hWnd, hRgn, TRUE);
-				}
-
-				// Recreate the font
-				HFONT newFont = UI_CreateScaledFont(-12, 0, 0, 0, 0, 0, 0, 0, 1, 8, 0, 5, 2, L"Tahoma");
-
-				// Resize all components
-				SetWindowPos(g_uui.topStatic, HWND_TOP, g_dpi.ScaleX(15), g_dpi.ScaleY(15), g_dpi.ScaleX(455), g_dpi.ScaleY(25), SWP_SHOWWINDOW);
-				SendMessage(g_uui.topStatic, WM_SETFONT, (WPARAM)newFont, 0);
-
-				SetWindowPos(g_uui.cancelButton, HWND_TOP, g_dpi.ScaleX(395), g_dpi.ScaleY(64), g_dpi.ScaleX(75), g_dpi.ScaleY(25), SWP_SHOWWINDOW);
-				SendMessage(g_uui.cancelButton, WM_SETFONT, (WPARAM)newFont, 0);
-
-				SetWindowPos(g_uui.progressBar, HWND_TOP, g_dpi.ScaleX(15), g_dpi.ScaleY(40), g_dpi.ScaleX(455), g_dpi.ScaleY(15), SWP_SHOWWINDOW);
-
-				SetWindowPos(g_uui.bottomStatic, HWND_TOP, g_dpi.ScaleX(15), g_dpi.ScaleY(68), g_dpi.ScaleX(370), g_dpi.ScaleY(25), SWP_SHOWWINDOW);
-				SendMessage(g_uui.bottomStatic, WM_SETFONT, (WPARAM)newFont, 0);
-				break;
-			}
-		case WM_CLOSE:
-			g_uui.canceled = true;
-			return 0;
-		default:
-			if (uMsg == g_uui.taskbarMsg)
-			{
-				if (g_uui.tbList)
-				{
-					g_uui.tbList->SetProgressState(hWnd, TBPF_NORMAL);
-					g_uui.tbList->SetProgressValue(hWnd, 0, 100);
-				}
-			}
-			break;
-	}
-
-	return DefWindowProc(hWnd, uMsg, wparam, lparam);
-}
-
-void UI_RegisterClass()
-{
-	WNDCLASSEX wndClass = { 0 };
-	wndClass.cbSize = sizeof(wndClass);
-	wndClass.style = 3;
-	wndClass.lpfnWndProc = UI_WndProc;
-	wndClass.cbClsExtra = 0;
-	wndClass.cbWndExtra = 0;
-	wndClass.hInstance = GetModuleHandle(NULL);
-	wndClass.hIcon = LoadIcon(GetModuleHandle(NULL), MAKEINTRESOURCE(1));
-	wndClass.hCursor = LoadCursor(NULL, (LPCWSTR)0x7F02);
-	wndClass.hbrBackground = (HBRUSH)6;
-	wndClass.lpszClassName = L"Updater";
-	wndClass.hIconSm = LoadIcon(GetModuleHandle(NULL), MAKEINTRESOURCE(1));
-
-	RegisterClassEx(&wndClass);
-}
-
-struct TenUIStorage;
-
-static TenUIStorage* g_tenUI;
-
-struct TenUIStorage : public TenUIBase
-{
-	// convoluted stuff to prevent WindowsXamlManager destruction weirdness
-	static inline thread_local WindowsXamlManager* gManager{ nullptr };
-
-	TenUIStorage()
-	{
-		g_tenUI = this;
-	}
-
-	void InitManager()
-	{
-		if (!gManager)
-		{
-			static thread_local WindowsXamlManager manager = WindowsXamlManager::InitializeForCurrentThread();
-			gManager = &manager;
-		}
-	}
-
-	virtual ~TenUIStorage() override
-	{
-		ShowWindow(g_uui.tenWindow, SW_HIDE);
-
-		g_tenUI = nullptr;
-	}
-
-	static void ReallyBreakIt()
-	{
-		if (gManager)
-		{
-			gManager->Close();
-		}
-	}
-};
-
 std::unique_ptr<TenUIBase> UI_InitTen()
 {
-	// Windows 10 RS5+ gets a neat UI
-	DWORDLONG viMask = 0;
-	OSVERSIONINFOEXW osvi = { 0 };
-	osvi.dwOSVersionInfoSize = sizeof(osvi);
-	osvi.dwBuildNumber = 17763; // RS5+
-
-	VER_SET_CONDITION(viMask, VER_BUILDNUMBER, VER_GREATER_EQUAL);
-
-	bool forceOff = false;
-
-	static HostSharedData<CfxState> initState("CfxInitState");
-
-	if (initState->isReverseGame)
-	{
-		forceOff = true;
-	}
-
-	if (getenv("CitizenFX_NoTenUI"))
-	{
-		forceOff = true;
-	}
-
-#ifdef IS_LAUNCHER
-	forceOff = true;
-#endif
-
-	if (VerifyVersionInfoW(&osvi, VER_BUILDNUMBER, viMask) && !forceOff)
-	{
-		RO_REGISTRATION_COOKIE cookie;
-
-		g_uui.tenMode = true;
-
-		try
-		{
-			return std::make_unique<TenUIStorage>();
-		}
-		catch (const std::exception&)
-		{
-		}
-	}
-
 	return std::make_unique<TenUIBase>();
 }
 
 void UI_DestroyTen()
 {
-	TenUIStorage::ReallyBreakIt();
 }
 
-void UI_DoCreation(bool safeMode)
+void UI_DoCreation(bool /*safeMode*/)
 {
-	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-
-	if (g_tenUI)
-	{
-		g_tenUI->InitManager();
-	}
+	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
 	if (IsWindows7OrGreater())
 	{
-		CoCreateInstance(CLSID_TaskbarList, 
-			NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_uui.tbList));
+		CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_uui.tbList));
 	}
 
-	// Only Windows 8.1+ supports per-monitor DPI awareness
+	// Per-monitor DPI scale detection
 	if (IsWindows8Point1OrGreater())
 	{
-		HMODULE shCore = LoadLibrary(L"shcore.dll");
-
+		HMODULE shCore = LoadLibraryW(L"shcore.dll");
 		if (shCore)
 		{
-			auto GetDpiForMonitor = (decltype(&::GetDpiForMonitor))GetProcAddress(shCore, "GetDpiForMonitor");
-
-			if (GetDpiForMonitor)
+			auto getDpiForMonitor = reinterpret_cast<decltype(&::GetDpiForMonitor)>(GetProcAddress(shCore, "GetDpiForMonitor"));
+			if (getDpiForMonitor)
 			{
-				UINT dpiX, dpiY;
-
-				POINT point;
-				point.x = 1;
-				point.y = 1;
-
-				// Get DPI for the main monitor
-				HMONITOR monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-				GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
-				g_dpi.SetScale(dpiX, dpiY);
+				UINT dpiX = 96, dpiY = 96;
+				POINT pt = { 1, 1 };
+				HMONITOR monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+				if (SUCCEEDED(getDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
+				{
+					g_dpi.SetScale(dpiX, dpiY);
+				}
 			}
-
 			FreeLibrary(shCore);
 		}
 	}
 
-	static bool lastTen = g_uui.tenMode;
-
-	if (safeMode)
+	if (!g_uui.gdiplusStarted)
 	{
-		lastTen = g_uui.tenMode;
-		g_uui.tenMode = false;
+		Gdiplus::GdiplusStartupInput startupInput;
+		if (Gdiplus::GdiplusStartup(&g_uui.gdiplusToken, &startupInput, nullptr) == Gdiplus::Ok)
+		{
+			g_uui.gdiplusStarted = true;
+		}
 	}
-	else
+
+	if (g_uui.gdiplusStarted)
 	{
-		g_uui.tenMode = lastTen;
+		if (!g_uui.logoBitmap)
+		{
+			g_uui.logoBitmap = LoadEmbeddedPngBitmap(IDM_BACKDROP);
+		}
+		if (!g_uui.cityBitmap)
+		{
+			g_uui.cityBitmap = LoadEmbeddedPngBitmap(IDM_CITY_BG);
+		}
 	}
 
 	UI_RegisterClass();
-	UI_CreateWindow();
+
+	const int capW = g_dpi.ScaleX(kCapsuleLogicalW);
+	const int capH = g_dpi.ScaleY(kCapsuleLogicalH);
+	const int padX = g_dpi.ScaleX(kShadowPadX);
+	const int padTop = g_dpi.ScaleY(kShadowPadTop);
+	const int padBottom = g_dpi.ScaleY(kShadowPadBottom);
+	const int surfW = capW + padX * 2;
+	const int surfH = capH + padTop + padBottom;
+
+	RECT workArea = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+	SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+
+	const int posX = workArea.left + ((workArea.right - workArea.left) - surfW) / 2;
+	const int posY = workArea.top + ((workArea.bottom - workArea.top) - surfH) / 2;
+
+	g_uui.canceled = false;
+	g_uui.indeterminate = true;
+	g_uui.targetProgress = -1.0;
+	g_uui.displayedProgress = 0.0;
+	g_uui.spinAngle = -90.0f;
+	g_uui.lastTickMs = GetTickCount64();
+	g_uui.titleText = L"\u0110ang kh\u1EDFi \u0111\u1ED9ng Dual Fate...";
+	g_uui.subtitleText.clear();
+
+	g_uui.rootWindow = CreateWindowExW(
+		WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+		L"DFiveCapsuleSplash",
+		L"Dual Fate",
+		WS_POPUP,
+		posX,
+		posY,
+		surfW,
+		surfH,
+		nullptr,
+		nullptr,
+		GetModuleHandleW(nullptr),
+		nullptr);
+
+	g_uui.taskbarMsg = RegisterWindowMessageW(L"TaskbarButtonCreated");
+
+	if (g_uui.rootWindow)
+	{
+		RenderCapsuleFrame();
+		ShowWindow(g_uui.rootWindow, SW_SHOWNOACTIVATE);
+		SetTimer(g_uui.rootWindow, kAnimTimerId, kAnimIntervalMs, nullptr);
+	}
 }
 
 void UI_DoDestruction()
@@ -1498,73 +976,75 @@ void UI_DoDestruction()
 	static HostSharedData<CfxState> initState("CfxInitState");
 	AllowSetForegroundWindow((initState->gamePid) ? initState->gamePid : GetCurrentProcessId());
 
-	ShowWindow(g_uui.rootWindow, SW_HIDE);
+	if (g_uui.rootWindow)
+	{
+		KillTimer(g_uui.rootWindow, kAnimTimerId);
+		ShowWindow(g_uui.rootWindow, SW_HIDE);
+		DestroyWindow(g_uui.rootWindow);
+		g_uui.rootWindow = nullptr;
+	}
 
-	g_uui.ten = {};
+	if (g_uui.tbList)
+	{
+		g_uui.tbList->Release();
+		g_uui.tbList = nullptr;
+	}
 
-	DestroyWindow(g_uui.rootWindow);
+	g_uui.logoBitmap.reset();
+	g_uui.cityBitmap.reset();
+	ReleaseSurface();
+
+	if (g_uui.gdiplusStarted)
+	{
+		Gdiplus::GdiplusShutdown(g_uui.gdiplusToken);
+		g_uui.gdiplusToken = 0;
+		g_uui.gdiplusStarted = false;
+	}
 }
 
 void UI_UpdateText(int textControl, const wchar_t* text)
 {
-	if (g_uui.ten)
-	{
-		std::wstring tstr = text;
-
-		if (textControl == 0)
-		{
-			g_uui.ten->topStatic.Text(tstr);
-		}
-		else
-		{
-			std::transform(tstr.begin(), tstr.end(), tstr.begin(), ::towupper);
-			g_uui.ten->bottomStatic.Text(tstr);
-		}
-
-		return;
-	}
+	std::wstring localized = LocalizeStatusText(text);
 
 	if (textControl == 0)
 	{
-		wcscpy(g_uui.topText, text);
+		g_uui.titleText = std::move(localized);
 	}
 	else
 	{
-		std::wstring upper = text;
-		std::transform(upper.begin(), upper.end(), upper.begin(), ::towupper);
-		wcscpy(g_uui.bottomText, upper.c_str());
+		g_uui.subtitleText = std::move(localized);
 	}
+
+	RenderCapsuleFrame();
 }
 
 void UI_UpdateProgress(double percentage)
 {
-	if (g_uui.ten)
+	if (percentage <= 0.0 || percentage >= 100.0)
 	{
-		try
-		{
-			g_uui.ten->progressBar.Maximum(100.0);
-			g_uui.ten->progressBar.Value(percentage);
-		}
-		catch (...)
-		{
-		}
-
-		g_uui.ten->progressBar.IsIndeterminate(percentage == 100);
-
-		return;
+		g_uui.indeterminate = true;
+		g_uui.targetProgress = -1.0;
+	}
+	else
+	{
+		g_uui.indeterminate = false;
+		g_uui.targetProgress = percentage;
 	}
 
-	SendMessage(g_uui.progressBar, PBM_SETPOS, (int)(percentage * 100), 0);
-
-	if (g_uui.tbList)
+	if (g_uui.tbList && g_uui.rootWindow)
 	{
-		g_uui.tbList->SetProgressValue(g_uui.rootWindow, (int)percentage, 100);
-
-		if (percentage == 100)
+		if (g_uui.indeterminate)
 		{
-			g_uui.tbList->SetProgressState(g_uui.rootWindow, TBPF_NOPROGRESS);
+			g_uui.tbList->SetProgressState(g_uui.rootWindow, TBPF_INDETERMINATE);
+		}
+		else
+		{
+			g_uui.tbList->SetProgressState(g_uui.rootWindow, TBPF_NORMAL);
+			g_uui.tbList->SetProgressValue(g_uui.rootWindow, static_cast<ULONGLONG>(percentage), 100);
 		}
 	}
+
+	RenderCapsuleFrame();
 }
 
 bool UI_IsCanceled()
@@ -1576,16 +1056,16 @@ void UI_DisplayError(const wchar_t* error)
 {
 	static TASKDIALOGCONFIG taskDialogConfig = { 0 };
 	taskDialogConfig.cbSize = sizeof(taskDialogConfig);
-	taskDialogConfig.hInstance = GetModuleHandle(nullptr);
+	taskDialogConfig.hInstance = GetModuleHandleW(nullptr);
 	taskDialogConfig.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_SIZE_TO_CONTENT;
 	taskDialogConfig.dwCommonButtons = TDCBF_CLOSE_BUTTON;
 #ifdef GTA_FIVE
-	taskDialogConfig.pszWindowTitle = L"Error updating DFive Client";
+	taskDialogConfig.pszWindowTitle = L"L\u1ED7i kh\u1EDFi ch\u1EA1y Dual Fate";
 #else
 	taskDialogConfig.pszWindowTitle = L"Error updating " PRODUCT_NAME;
 #endif
 	taskDialogConfig.pszMainIcon = TD_ERROR_ICON;
-	taskDialogConfig.pszMainInstruction = NULL;
+	taskDialogConfig.pszMainInstruction = nullptr;
 	taskDialogConfig.pszContent = error;
 
 	TaskDialogIndirect(&taskDialogConfig, nullptr, nullptr, nullptr);

@@ -833,11 +833,10 @@ int RealMain()
 				// say hi
 				UI_DoCreation(false);
 
-				std::string firstTitle = fmt::sprintf("Starting %s",
-					minModeManifest->Get("productName", ToNarrow(PRODUCT_NAME)));
+				std::string firstTitle = "Starting Dual Fate";
 				std::string firstSubtitle = (wcsstr(GetCommandLineW(), L"-switchcl"))
-					? gettext("Transitioning to another build...") 
-					: minModeManifest->Get("productSubtitle", "Dual Fate Roleplay");
+					? "Transitioning to another build..."
+					: "Initializing...";
 
 				std::string lastTitle = firstTitle;
 				std::string lastSubtitle = firstSubtitle;
