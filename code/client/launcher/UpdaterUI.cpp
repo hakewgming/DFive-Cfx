@@ -29,6 +29,7 @@ namespace Gdiplus
 #include <objidl.h>
 #include <gdiplus.h>
 
+#pragma comment(lib, "delayimp.lib")
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "shcore.lib")

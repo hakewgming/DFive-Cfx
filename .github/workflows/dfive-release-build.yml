@@ -153,6 +153,7 @@ jobs:
           key: cef-five-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             cef-five-${{ runner.os }}-
+          save-always: true
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -161,6 +162,7 @@ jobs:
           key: nuget-five-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             nuget-five-${{ runner.os }}-
+          save-always: true
 
       - name: Cache Yarn & pip dependencies
         uses: actions/cache@v4
@@ -171,6 +173,7 @@ jobs:
           key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             yarn-pip-${{ runner.os }}-
+          save-always: true
 
       - name: Checkout repository & shallow submodules to C:\b\five
         shell: bash
@@ -308,6 +311,7 @@ jobs:
           key: cef-five-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             cef-five-${{ runner.os }}-
+          save-always: true
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -316,6 +320,7 @@ jobs:
           key: nuget-five-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             nuget-five-${{ runner.os }}-
+          save-always: true
 
       - name: Cache Yarn & pip dependencies
         uses: actions/cache@v4
@@ -326,6 +331,7 @@ jobs:
           key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             yarn-pip-${{ runner.os }}-
+          save-always: true
 
       - name: Checkout repository & shallow submodules to C:\b\five
         shell: bash
@@ -476,6 +482,7 @@ jobs:
           key: cef-server-${{ runner.os }}-${{ hashFiles('vendor/cef/cef_build_name.txt', 'fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             cef-server-${{ runner.os }}-
+          save-always: true
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -484,6 +491,7 @@ jobs:
           key: nuget-server-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             nuget-server-${{ runner.os }}-
+          save-always: true
 
       - name: Cache Yarn & pip dependencies
         uses: actions/cache@v4
@@ -494,6 +502,7 @@ jobs:
           key: yarn-pip-${{ runner.os }}-${{ hashFiles('fxd.ps1', 'prebuild.cmd', '.gitmodules') }}
           restore-keys: |
             yarn-pip-${{ runner.os }}-
+          save-always: true
 
       - name: Checkout repository & shallow submodules to C:\b\server
         shell: bash
