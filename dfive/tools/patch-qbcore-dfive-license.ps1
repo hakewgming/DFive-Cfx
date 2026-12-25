@@ -96,20 +96,24 @@ local function hashHex(str)
     return string.format('%08x', hash)
 end
 
+local function hashLongHex34(seed)
+    local salt = GetConvar('dfive_license_salt', 'dfive_dual_fate_rp_v1')
+    local parts = {}
+    for r = 1, 5 do
+        parts[r] = hashHex(salt .. ':r' .. tostring(r) .. ':' .. tostring(seed) .. ':dfive')
+    end
+    return table.concat(parts):sub(1, 34)
+end
+
 local function buildDFiveLicense(accountId, username)
     local idPart = ''
     if accountId ~= nil and tostring(accountId) ~= '' and tostring(accountId) ~= '0' then
-        idPart = sanitizeIdPart(accountId, 36)
-    end
-    if idPart == '' and username ~= nil and tostring(username) ~= '' then
-        idPart = sanitizeIdPart(username, 36)
+        idPart = 'uid:' .. sanitizeIdPart(accountId, 36)
+    elseif username ~= nil and tostring(username) ~= '' then
+        idPart = 'usr:' .. sanitizeIdPart(username, 36)
     end
     if idPart == '' then return nil end
-    local lic = 'license:dfive_' .. idPart
-    if #lic > 50 then
-        lic = lic:sub(1, 50)
-    end
-    return lic
+    return 'license:dfive_' .. hashLongHex34(idPart)
 end
 
 local function resolveDevFallbackLicense(src)
@@ -125,15 +129,15 @@ local function resolveDevFallbackLicense(src)
         end
     end
     if steamId and steamId ~= '' then
-        return ('license:dfive_dev_s_' .. sanitizeIdPart(steamId, 30)):sub(1, 50)
+        return 'license:dfive_' .. hashLongHex34('dev_steam:' .. sanitizeIdPart(steamId, 36))
     end
     if discordId and discordId ~= '' then
-        return ('license:dfive_dev_d_' .. sanitizeIdPart(discordId, 30)):sub(1, 50)
+        return 'license:dfive_' .. hashLongHex34('dev_discord:' .. sanitizeIdPart(discordId, 36))
     end
     local endpoint = normalizeIp(GetPlayerEndpoint(src))
     local pName = GetPlayerName(src) or ''
     local seed = (pName ~= '' and (pName .. '@' .. endpoint)) or endpoint
-    return 'license:dfive_dev_' .. hashHex(seed)
+    return 'license:dfive_' .. hashLongHex34('dev_ep:' .. seed)
 end
 
 local function listResources()
@@ -197,7 +201,9 @@ local function getPlayerAccount(src)
         return rec
     end
 
-    if isDevMode() or (not requireLauncherAuth) or GetConvarInt('sv_lan', 0) == 1 then
+    -- Strict Production Rule: when requireLauncherAuth is ON, NEVER mint fallback licenses (even with sv_lan 1)
+    -- unless Admin explicitly enables dfive_ac_dev_mode 1.
+    if isDevMode() or (not requireLauncherAuth) then
         local fallbackLic = resolveDevFallbackLicense(src)
         print(string.format('^3[DFive Auth] Fallback license for src=%s (%s): %s^0', key, tostring(GetPlayerName(src) or 'unknown'), fallbackLic))
         rec = {
