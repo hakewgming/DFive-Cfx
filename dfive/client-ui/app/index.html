@@ -799,6 +799,37 @@
     .card-btn-ghost:hover {
       background: rgba(255, 255, 255, 0.16);
     }
+    .loading-tip {
+      margin-top: 22px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(10, 13, 20, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
+      color: rgba(226, 232, 240, 0.88);
+      letter-spacing: 0.01em;
+      text-align: center;
+      max-width: 560px;
+      transition: opacity 0.35s ease;
+    }
+
+    .loading-tip.fading {
+      opacity: 0;
+    }
+
+    .disconnect-hint {
+      font-size: 12.5px;
+      color: rgba(203, 213, 225, 0.84);
+      max-width: 540px;
+      text-align: center;
+      margin-top: -6px;
+      margin-bottom: 12px;
+      line-height: 1.45;
+    }
+
+    .disconnect-hint:empty {
+      display: none;
+    }
   </style>
 </head>
 <body class="state-connecting">
@@ -885,12 +916,14 @@
           <span class="loading-pct" id="progressPct">0%</span>
         </div>
         <button type="button" class="loading-cancel" id="btnCancelConnect">Hủy kết nối</button>
+        <div class="loading-tip" id="loadingTip">Mẹo RP: Luôn giữ đúng nhân vật (In-Character) và tôn trọng luật thành phố Dual Fate.</div>
       </div>
     </section>
 
     <!-- State 2: Bottom-Center Floating Valorant CTA Buttons (ONLY on Disconnect / Error) -->
     <section class="stage-disconnected">
       <div class="disconnect-reason" id="disconnectReason"></div>
+      <div class="disconnect-hint" id="disconnectHint"></div>
       <div class="cta-row">
         <div class="val-btn-frame">
           <button type="button" class="val-btn-primary" id="btnReconnect">VÀO LẠI THÀNH PHỐ</button>
@@ -927,7 +960,9 @@
       const progressMsg = document.getElementById('progressMsg');
       const progressPct = document.getElementById('progressPct');
       const progressFill = document.getElementById('progressFill');
+      const loadingTip = document.getElementById('loadingTip');
       const disconnectReason = document.getElementById('disconnectReason');
+      const disconnectHint = document.getElementById('disconnectHint');
       const cardTitle = document.getElementById('cardTitle');
       const cardBody = document.getElementById('cardBody');
       const cardActions = document.getElementById('cardActions');
@@ -944,6 +979,74 @@
       let uiMuted = false;
       let liveOnlineText = 'ONLINE • ' + DISPLAY_HOST;
 
+      const RP_TIPS = [
+        'Mẹo RP: Luôn giữ đúng vai diễn (In-Character) và tôn trọng quy định của thành phố Dual Fate.',
+        'Mẹo kỹ thuật: Nhấn F8 bất cứ lúc nào để mở DFive Console kiểm tra kết nối hoặc gửi log lỗi.',
+        'An toàn tài khoản: Không chia sẻ mật khẩu DFive hoặc thông tin đăng nhập cho bất kỳ ai.',
+        'Hiệu năng: Nếu thấy giật lag, bạn có thể xóa Cache hoặc dùng "Kiểm tra & Sửa lỗi" trên DFive Launcher.',
+        'Vé kết nối: Mỗi phiên đăng nhập từ DFive Launcher có hiệu lực 300 giây — nếu hết hạn chỉ cần quay lại Launcher bấm Chơi ngay.'
+      ];
+      let tipIndex = 0;
+      setInterval(() => {
+        if (!loadingTip || !body.classList.contains('state-connecting')) return;
+        loadingTip.classList.add('fading');
+        setTimeout(() => {
+          tipIndex = (tipIndex + 1) % RP_TIPS.length;
+          loadingTip.textContent = RP_TIPS[tipIndex];
+          loadingTip.classList.remove('fading');
+        }, 320);
+      }, 6000);
+
+      function localizeDisconnect(rawText) {
+        const raw = String(rawText || '').trim();
+        if (!raw) return { title: '', hint: '' };
+        const low = raw.toLowerCase();
+
+        if (low.includes('ticket') || low.includes('vé') || low.includes('expired') || low.includes('dfive_bridge')) {
+          return {
+            title: 'Phiên xác thực DFive Launcher đã hết hạn hoặc không hợp lệ.',
+            hint: 'Hãy bấm "VỀ LAUNCHER" rồi bấm "Chơi ngay" để hệ thống cấp vé kết nối mới (300 giây).'
+          };
+        }
+        if (low.includes('timed out') || low.includes('timeout')) {
+          return {
+            title: 'Mất kết nối tới máy chủ (Quá thời gian phản hồi).',
+            hint: 'Kiểm tra lại kết nối mạng của bạn rồi bấm "VÀO LẠI THÀNH PHỐ".'
+          };
+        }
+        if (low.includes('restart') || low.includes('shutting down')) {
+          return {
+            title: 'Máy chủ Dual Fate đang khởi động lại định kỳ.',
+            hint: 'Vui lòng chờ 1–2 phút rồi bấm "VÀO LẠI THÀNH PHỐ".'
+          };
+        }
+        if (low.includes('ban') || low.includes('khóa')) {
+          return {
+            title: raw,
+            hint: 'Nếu có khiếu nại, vui lòng liên hệ Ban Quản Trị trên Discord Dual Fate kèm mã tài khoản.'
+          };
+        }
+        if (low.includes('failed to connect') || low.includes('could not resolve') || low.includes('connection refused')) {
+          return {
+            title: 'Không thể kết nối tới máy chủ Dual Fate (play.aststudio.online).',
+            hint: 'Máy chủ có thể đang bảo trì hoặc đường truyền đang gặp sự cố. Thử lại sau ít phút.'
+          };
+        }
+        if (low.includes('full') || low.includes('slots')) {
+          return {
+            title: 'Thành phố hiện đã đầy người chơi.',
+            hint: 'Bấm "VÀO LẠI THÀNH PHỐ" để tự động xếp vào hàng chờ.'
+          };
+        }
+        if (low.includes('connection rejected')) {
+          return {
+            title: raw.replace(/^Connection rejected by server:\s*/i, 'Máy chủ từ chối kết nối: '),
+            hint: 'Nếu lỗi liên quan đến phiên đăng nhập, hãy quay về DFive Launcher và mở lại game.'
+          };
+        }
+        return { title: raw, hint: '' };
+      }
+
       function setState(stateName, reasonText, isError) {
         body.classList.remove('state-connecting', 'state-disconnected', 'state-card');
         body.classList.add('state-' + stateName);
@@ -952,7 +1055,9 @@
         if (stateName === 'disconnected') {
           statusBadge.classList.add('offline');
           statusText.textContent = 'MẤT KẾT NỐI';
-          disconnectReason.textContent = reasonText || '';
+          const loc = localizeDisconnect(reasonText);
+          disconnectReason.textContent = loc.title;
+          disconnectHint.textContent = loc.hint;
           disconnectReason.classList.toggle('is-error', Boolean(isError));
         } else if (stateName === 'connecting' || stateName === 'card') {
           statusBadge.classList.add('connecting');
@@ -1091,7 +1196,9 @@
             if (d.message) {
               progressMsg.textContent = d.message;
               const lower = String(d.message).toLowerCase();
-              if (lower.includes('download') || lower.includes('mount')) {
+              if (lower.includes('queue') || lower.includes('hàng chờ')) {
+                loadingHeading.textContent = 'ĐANG XẾP HÀNG CHỜ VÀO THÀNH PHỐ...';
+              } else if (lower.includes('download') || lower.includes('mount')) {
                 loadingHeading.textContent = 'ĐANG ĐỒNG BỘ TÀI NGUYÊN THÀNH PHỐ...';
               } else if (lower.includes('handshak') || lower.includes('variable') || lower.includes('endpoint')) {
                 loadingHeading.textContent = 'ĐANG KẾT NỐI ĐẾN THÀNH PHỐ...';
