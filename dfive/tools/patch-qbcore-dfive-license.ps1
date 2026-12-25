@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     1-click VPS patcher for DFive + QBCore:
     1) Installs/updates resources\[dfive]\dfive_bridge (v1.1.0 with GetPlayerLicense export).
@@ -51,6 +51,7 @@ server_exports {
 $bridgeServerLua = @'
 local allowedIps = {}
 local playerAccounts = {}
+local lastVerifiedByIp = {}
 local requireLauncherAuth = true
 
 local function getToken()
@@ -160,8 +161,9 @@ local function getPlayerAccount(src)
     end
 
     local endpoint = normalizeIp(GetPlayerEndpoint(src))
+    local now = os.time()
     local ticket = endpoint ~= '' and allowedIps[endpoint] or nil
-    if ticket and ticket.expires and os.time() <= ticket.expires then
+    if ticket and ticket.expires and now <= ticket.expires then
         local lic = buildDFiveLicense(ticket.account_id, ticket.username)
         if lic then
             rec = {
@@ -172,13 +174,32 @@ local function getPlayerAccount(src)
                 is_dev_fallback = false
             }
             playerAccounts[key] = rec
+            lastVerifiedByIp[endpoint] = {
+                account_id = ticket.account_id,
+                username = ticket.username,
+                license = lic,
+                expires = now + 43200
+            }
             return rec
         end
     end
 
-    if isDevMode() then
+    local cached = endpoint ~= '' and lastVerifiedByIp[endpoint] or nil
+    if cached and cached.expires and now <= cached.expires and cached.license then
+        rec = {
+            account_id = cached.account_id,
+            username = cached.username,
+            license = cached.license,
+            endpoint = endpoint,
+            is_dev_fallback = false
+        }
+        playerAccounts[key] = rec
+        return rec
+    end
+
+    if isDevMode() or (not requireLauncherAuth) or GetConvarInt('sv_lan', 0) == 1 then
         local fallbackLic = resolveDevFallbackLicense(src)
-        print(string.format('^3[DFive Auth][DEV] Fallback license for src=%s (%s): %s^0', key, tostring(GetPlayerName(src) or 'unknown'), fallbackLic))
+        print(string.format('^3[DFive Auth] Fallback license for src=%s (%s): %s^0', key, tostring(GetPlayerName(src) or 'unknown'), fallbackLic))
         rec = {
             account_id = 0,
             username = tostring(GetPlayerName(src) or 'dev'),
@@ -211,25 +232,44 @@ AddEventHandler('playerConnecting', function(playerName, _setKickReason, deferra
     local ticket = endpoint ~= '' and allowedIps[endpoint] or nil
     local now = os.time()
     local hasValidTicket = ticket and ticket.expires and now <= ticket.expires
+    local cached = endpoint ~= '' and lastVerifiedByIp[endpoint] or nil
+    local hasCachedSession = cached and cached.expires and now <= cached.expires and cached.license
+
+    -- Bind synchronously BEFORE any Wait() so qb-core playerConnecting never reads nil!
+    if hasValidTicket then
+        local lic = buildDFiveLicense(ticket.account_id, ticket.username)
+        if lic then
+            playerAccounts[key] = {
+                account_id = ticket.account_id,
+                username = ticket.username,
+                license = lic,
+                endpoint = endpoint,
+                is_dev_fallback = false
+            }
+            lastVerifiedByIp[endpoint] = {
+                account_id = ticket.account_id,
+                username = ticket.username,
+                license = lic,
+                expires = now + 43200
+            }
+        end
+    elseif hasCachedSession then
+        playerAccounts[key] = {
+            account_id = cached.account_id,
+            username = cached.username,
+            license = cached.license,
+            endpoint = endpoint,
+            is_dev_fallback = false
+        }
+    end
 
     if not requireLauncherAuth then
-        if hasValidTicket then
-            local lic = buildDFiveLicense(ticket.account_id, ticket.username)
-            if lic then
-                playerAccounts[key] = {
-                    account_id = ticket.account_id,
-                    username = ticket.username,
-                    license = lic,
-                    endpoint = endpoint,
-                    is_dev_fallback = false
-                }
-            end
-        elseif isDevMode() then
+        if not playerAccounts[key] then
             local fallbackLic = resolveDevFallbackLicense(src)
-            print(string.format('^3[DFive Auth][DEV] No ticket for %s (%s), using dev license %s^0', tostring(playerName), endpoint, fallbackLic))
+            print(string.format('^3[DFive Auth] No ticket (auth optional) for %s (%s), using license %s^0', tostring(playerName), endpoint, fallbackLic))
             playerAccounts[key] = {
                 account_id = 0,
-                username = tostring(playerName or 'dev'),
+                username = tostring(playerName or 'player'),
                 license = fallbackLic,
                 endpoint = endpoint,
                 is_dev_fallback = true
@@ -242,21 +282,9 @@ AddEventHandler('playerConnecting', function(playerName, _setKickReason, deferra
     Wait(50)
     deferrals.update('Đang xác thực phiên đăng nhập DFive Launcher...')
 
-    if hasValidTicket then
-        local lic = buildDFiveLicense(ticket.account_id, ticket.username)
-        if not lic then
-            print(string.format('^1[DFive Auth] Tu choi ^7%s ^1(%s): ve thieu dfive_account_id hop le!^0', tostring(playerName), endpoint))
-            deferrals.done('⛔ Phiên đăng nhập DFive thiếu mã tài khoản hợp lệ. Vui lòng đăng nhập lại trên DFive Launcher!')
-            return
-        end
-        playerAccounts[key] = {
-            account_id = ticket.account_id,
-            username = ticket.username,
-            license = lic,
-            endpoint = endpoint,
-            is_dev_fallback = false
-        }
-        print(string.format('^2[DFive Auth] Cho phep ^7%s ^2(%s - TK: %s - %s) vao server tu DFive Launcher!^0', tostring(playerName), endpoint, tostring(ticket.username), lic))
+    if playerAccounts[key] and playerAccounts[key].license then
+        local rec = playerAccounts[key]
+        print(string.format('^2[DFive Auth] Cho phep ^7%s ^2(%s - TK: %s - %s) vao server tu DFive Launcher!^0', tostring(playerName), endpoint, tostring(rec.username), rec.license))
         deferrals.done()
     elseif isDevMode() then
         local fallbackLic = resolveDevFallbackLicense(src)
