@@ -932,6 +932,11 @@
           <button type="button" class="val-btn-secondary" id="btnExitLauncher">VỀ LAUNCHER</button>
         </div>
       </div>
+      <button
+        type="button"
+        id="btnCopyError"
+        style="margin-top:12px;padding:6px 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(12,16,24,0.68);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;backdrop-filter:blur(10px);transition:all 0.2s ease;"
+      >Sao chép mã lỗi gửi Staff</button>
     </section>
 
     <!-- Deferral / Build-Switch Card Modal -->
@@ -1346,6 +1351,52 @@
           }
         }
       });
+
+      const btnCopyError = document.getElementById('btnCopyError');
+      if (btnCopyError) {
+        btnCopyError.addEventListener('click', () => {
+          const reason = (disconnectReason && disconnectReason.textContent ? disconnectReason.textContent : '').trim() || 'Unknown disconnect';
+          const hint = (disconnectHint && disconnectHint.textContent ? disconnectHint.textContent : '').trim();
+          const report = [
+            '[DFive Client Disconnect Report]',
+            'Server: ' + MAIN_SERVER,
+            'Time: ' + new Date().toISOString(),
+            'Reason: ' + reason,
+            hint ? ('Hint: ' + hint) : ''
+          ].filter(Boolean).join('\n');
+
+          const markCopied = () => {
+            btnCopyError.textContent = 'Đã sao chép mã lỗi ✓';
+            btnCopyError.style.borderColor = 'rgba(34,197,94,0.65)';
+            btnCopyError.style.color = '#86efac';
+            setTimeout(() => {
+              btnCopyError.textContent = 'Sao chép mã lỗi gửi Staff';
+              btnCopyError.style.borderColor = 'rgba(255,255,255,0.18)';
+              btnCopyError.style.color = '#cbd5e1';
+            }, 2200);
+          };
+
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(report).then(markCopied).catch(() => {
+              const ta = document.createElement('textarea');
+              ta.value = report;
+              document.body.appendChild(ta);
+              ta.select();
+              try { document.execCommand('copy'); } catch (_) {}
+              document.body.removeChild(ta);
+              markCopied();
+            });
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = report;
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (_) {}
+            document.body.removeChild(ta);
+            markCopied();
+          }
+        });
+      }
 
       // CRITICAL Cfx handshake:
       // 1. Mark message handler ready and replay queued C++ frameCall messages (e.g. CLI +connect).
