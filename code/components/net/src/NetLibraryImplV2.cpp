@@ -175,10 +175,7 @@ bool NetLibraryImplV2::HasTimedOut()
 {
 	if (!m_serverPeer)
 	{
-		if (g_serverVersion >= 3419)
-		{
-			return true;
-		}
+		return true;
 	}
 
 	return m_timedOut;
@@ -242,8 +239,7 @@ void NetLibraryImplV2::RunFrame()
 		case ENET_EVENT_TYPE_DISCONNECT:
 		{
 			m_serverPeer = nullptr;
-
-			//m_timedOut = true;
+			m_timedOut = true;
 			break;
 		}
 		}
